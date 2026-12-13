@@ -628,6 +628,8 @@ const cloud = http.createServer((req, res) => {
       const copy = path.join(tmp, 'installed-app');
       const current = readTree(appSrc, '', {});
       for (const [rel, data] of Object.entries(current)) { const f = path.join(copy, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, data); }
+      // This installed copy starts with no update source, whatever the real package.json names.
+      fs.writeFileSync(path.join(copy, 'package.json'), JSON.stringify(Object.assign(JSON.parse(current['package.json']), { repository: '' }), null, 2));
       fs.mkdirSync(path.join(copy, 'runtime')); fs.writeFileSync(path.join(copy, 'runtime', 'electron.exe'), 'the app shell');
       fs.writeFileSync(path.join(copy, 'my own notes.txt'), 'a file the user put next to the app');
       const udata = path.join(copy, 'data');
@@ -649,6 +651,10 @@ const cloud = http.createServer((req, res) => {
       next['runtime/electron.exe'] = Buffer.from('replaced shell');
       const good = tarball('someone-writing-app-abc1234', next);
 
+      await test('the published build names a GitHub repository to update from', () => {
+        const named = JSON.parse(current['package.json']).repository;
+        assert.ok(require('../lib/update').parseRepo(named), `package.json "repository" should be a GitHub repository, got ${JSON.stringify(named)}`);
+      });
       await test('with no update source set, it says what to do', async () => {
         const st = (await call('GET', '/api/update')).json;
         assert.ok(st.source === '' && st.version === '1.0.0' && !st.gitClone);

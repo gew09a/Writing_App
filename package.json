@@ -5,5 +5,5 @@
   "main": "electron/main.js",
   "private": true,
   "appShell": "45.7.0",
-  "repository": ""
+  "repository": "github:gew09a/Writing_App"
 }

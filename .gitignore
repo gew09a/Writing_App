@@ -1,0 +1,7 @@
+# Per-computer, private: settings, API keys, project list, memory, backups of your documents, logs
+data/
+# The app shell, fetched by Setup.bat / setup.sh on each computer
+runtime/
+node_modules/
+Claude outputs/
+*.log

@@ -1,0 +1,5 @@
+# Batch files are stored exactly as written (Windows line endings), so a ZIP
+# download or an in-app update always gets a working copy.
+*.bat -text
+*.sh text eol=lf
+*.png binary
