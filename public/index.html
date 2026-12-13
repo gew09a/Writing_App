@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Writing App</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body spellcheck="false" writingsuggestions="false">
+<div id="app">
+  <div class="work">
+    <header class="bar">
+      <select id="projectSelect" aria-label="Project"></select>
+      <button id="docButton" class="doc-button" title="Open another document">No document open</button>
+      <span id="saveState" class="quiet"></span>
+      <span class="spacer"></span>
+      <span id="wordCount" class="quiet"></span>
+      <button id="fontDown" class="icon" title="Smaller text" aria-label="Smaller text">A-</button>
+      <button id="fontUp" class="icon" title="Larger text" aria-label="Larger text">A+</button>
+      <select id="themeSelect" class="theme" aria-label="Color scheme" title="Color scheme">
+        <option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option><option value="claude">Claude</option><option value="claude-dark">Claude dark</option>
+      </select>
+      <button id="panelBtn" class="icon wide" title="Show or hide the side panel">Panel</button>
+    </header>
+    <div id="banner" class="banner" hidden></div>
+    <section class="desk">
+      <textarea id="editor" hidden placeholder="Start writing, or give a direction below and press Continue."></textarea>
+      <div id="empty" class="empty" hidden></div>
+    </section>
+    <footer class="composer">
+      <div class="meter" id="meter">
+        <div class="meter-bar" id="meterBar" role="img" aria-label="How the context is being used"></div>
+        <div class="meter-legend" id="meterLegend"></div>
+      </div>
+      <div class="send">
+        <input id="direction" type="text" placeholder="Direction for the next passage (optional)" autocomplete="off">
+        <button id="undoBtn" title="Remove the passage that was just written">Undo</button>
+        <button id="retryBtn" title="Remove the last passage and write it again">Retry</button>
+        <button id="goBtn" class="primary" title="Ctrl+Enter">Continue</button>
+      </div>
+    </footer>
+  </div>
+  <aside id="panel">
+    <div class="model-line">
+      <select id="connSelect" aria-label="Where the model runs"></select>
+      <button id="modelChip" class="chip" title="Model settings"><i class="dot"></i><span></span></button>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button data-tab="lore" role="tab">Lore</button>
+      <button data-tab="memory" role="tab">Memory</button>
+      <button data-tab="model" role="tab">Model</button>
+      <button data-tab="project" role="tab">Project</button>
+      <button data-tab="app" role="tab">App</button>
+    </nav>
+    <div class="tab" id="tab-lore"></div>
+    <div class="tab" id="tab-memory" hidden></div>
+    <div class="tab" id="tab-model" hidden></div>
+    <div class="tab" id="tab-project" hidden></div>
+    <div class="tab" id="tab-app" hidden></div>
+  </aside>
+</div>
+
+<dialog id="docDialog">
+  <form method="dialog" class="dialog-body">
+    <h2>Open a document</h2>
+    <p class="quiet">The document is a note in your vault. Everything you write here is saved straight into it.</p>
+    <input id="docFilter" type="text" placeholder="Filter notes" autocomplete="off">
+    <div id="docList" class="pick-list"></div>
+    <div class="new-doc">
+      <input id="newDocName" type="text" placeholder="New document, e.g. Drafts/Chapter 4" autocomplete="off">
+      <button id="newDocBtn" type="button">Create</button>
+    </div>
+    <p id="docError" class="error" hidden></p>
+    <div class="dialog-actions"><button value="cancel">Close</button></div>
+  </form>
+</dialog>
+
+<dialog id="projectDialog">
+  <form method="dialog" class="dialog-body">
+    <h2>New project</h2>
+    <p class="quiet">A project is one Obsidian vault (or a folder inside one). Its notes become the lore; one note is the document you write in.</p>
+    <label>Name<input id="newProjectName" type="text" autocomplete="off" placeholder="My novel"></label>
+    <label>Vault folder<input id="newProjectPath" type="text" autocomplete="off" placeholder="C:\Users\you\Documents\My Vault"></label>
+    <p class="quiet">In File Explorer, right-click the folder and choose "Copy as path", then paste it here.</p>
+    <p id="projectError" class="error" hidden></p>
+    <div class="dialog-actions"><button id="sampleBtn" type="button" class="link" title="A small ready-made vault for trying everything without a model">Open the sample project</button><span class="spacer"></span><button value="cancel" id="projectCancel">Cancel</button><button id="projectCreate" type="button" class="primary">Create project</button></div>
+  </form>
+</dialog>
+
+<dialog id="promptDialog">
+  <form method="dialog" class="dialog-body wide">
+    <h2>What gets sent to the model</h2>
+    <p class="quiet" id="promptNote"></p>
+    <pre id="promptText"></pre>
+    <div class="dialog-actions"><button value="cancel">Close</button></div>
+  </form>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

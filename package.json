@@ -1,0 +1,9 @@
+{
+  "name": "writing-app",
+  "version": "1.0.0",
+  "description": "Prose co-writing with local or hosted models and Obsidian lore",
+  "main": "electron/main.js",
+  "private": true,
+  "appShell": "45.7.0",
+  "repository": ""
+}

@@ -1,1 +1,150 @@
-# Writing_App
+# Writing App
+
+A small desktop app for co-writing prose with a language model. One editable
+document, lore pulled from an Obsidian vault, memory and author's note, and a
+visible context budget. Local models run through KoboldCpp; OpenRouter, OpenAI
+and Anthropic can be used with a key.
+
+## Install
+
+1. Get the files: on the GitHub page choose **Code > Download ZIP** and unzip
+   it anywhere. No GitHub account is needed.
+2. Double-click **`Writing App.bat`**. The first time on each computer it
+   offers to download the app shell (Electron, about 160 MB, from Electron's
+   official GitHub releases, checksum-verified) into a `runtime` folder. After
+   that it just opens.
+
+Nothing else is installed: no Node.js, no browser extension, no service.
+On Linux use `./setup.sh` once, then `./writing-app.sh`.
+
+If something does not start, run `Troubleshoot.bat`, which shows the app's
+messages. `Setup.bat` can also be run on its own.
+
+## What it keeps, and where
+
+The app is a window of its own, not a browser tab, and is built to leave
+nothing behind:
+
+- The window keeps no cookies, storage, cache or history. Its session exists
+  in memory only, and the scratch folder the shell needs is created in the
+  temp folder and deleted when the app closes.
+- The window can only talk to the app itself. Every outside address is
+  blocked there.
+- Spell checking is done by Windows, on the computer.
+- The app goes to the internet only when you ask it to: to a hosted model
+  service you chose and gave a key for, and to GitHub when you press the
+  update buttons.
+
+What is kept is in plain folders you can see:
+
+- Your writing: in your vault, in the note you opened.
+- `data/`: settings, API keys (plain text), the project list, lore choices,
+  memory and author's notes, backups, a log. This folder is per computer and
+  is never uploaded (`.gitignore` excludes it).
+- `runtime/`: the app shell. Also per computer, also never uploaded.
+
+## First-time setup
+
+1. **Project.** Give it a name and paste the path of an Obsidian vault (or a
+   folder inside one).
+2. **Document.** Pick the note you want to write in, or create one. The editor
+   saves straight into that file, so it stays in step with Obsidian.
+3. **Model tab, Setup.** Paste the path to `koboldcpp.exe` and your models
+   folder. Pick a model, set the context length, press Load model. The app
+   starts KoboldCpp for you; switching model or context length restarts it.
+
+Then type, or write a direction, and press Continue (Ctrl+Enter). Esc stops.
+
+To try everything without a model, choose **Open the sample project** and
+follow `samples/CHECKLIST.md`.
+
+## Lore
+
+Every `.md` note in the project's vault is a lore entry with three settings:
+
+- **Always**: sent with every request.
+- **Keyword**: sent only when the note's file name, or one of its `aliases`,
+  appears in the recent story, your direction or the author's note. Whole
+  words only, so add an alias for each form you use (`elf`, `elves`, `elven`).
+- **Off**: never sent.
+
+Optional front matter in a note:
+
+    ---
+    aliases: [Mara, "Captain Venn"]
+    keys: [salvage tug]        # extra trigger words that are not aliases
+    lore: always               # this note's starting setting
+    ---
+
+The Project tab sets how much of the context lore may use and how far back
+keywords are looked for. The bar under the editor shows what is being spent on
+instructions, memory, lore, story and the reply. When the story is too long to
+fit, the oldest text is left out; instructions, memory and lore are kept.
+
+**Writing instructions** (Project tab) can be any note: a style guide, point
+of view rules, things to avoid.
+
+## Memory and author's note
+
+Both are on the Memory tab and are saved per project.
+
+- **Memory** is sent with every request, above the lore. Use it for facts
+  that must not drift.
+- **Author's note** is placed next to the newest text (after the story in
+  instruction mode, just above the last paragraph in plain-continuation mode).
+  It stays until you clear it. Names in it trigger keyword lore.
+- The **direction** box under the editor is the same idea for one passage
+  only; it clears after a successful Continue.
+
+## Updating
+
+App tab > **Check for updates**, then **Back up, update and restart**. The
+app downloads the newest build from the GitHub repository named in "Update
+from" (or in `package.json` under `repository`), checks that it is a complete
+Writing App build that will start, replaces its own files, and reopens.
+
+- `data/`, `runtime/` and your vaults are never touched by an update.
+- A copy made with `git clone` is not updated by the button (so work in
+  progress is never overwritten). Use `git pull` there.
+- If a build ever fails to open: download the ZIP of an earlier version from
+  GitHub and unzip it over the app folder. Your `data` folder stays as it is.
+
+## Backups of your writing
+
+Before every update the app copies, into `data/backups/writing/<date>/`:
+
+- every `.md` note from every project's vault (documents and lore),
+- each project's memory and author's note,
+- the lore settings (`projects.json`).
+
+The app itself and API keys are not copied. The five most recent backups are
+kept. **Back up now** on the App tab makes one at any time. To restore a
+note, copy it from the backup back into the vault.
+
+Separately, `data/backups/<project>/` holds a copy of a document as it was
+before the app first saved over it in a session (last 20 per document).
+
+## Hosted models
+
+Choose OpenRouter, OpenAI or Anthropic in the picker at the top of the panel,
+paste a key, pick a model. Keys are stored in `data/config.json` on that
+computer in plain text and are sent only to that service.
+
+## Publishing a new build (for the owner)
+
+Everything in this folder is the repository: upload all of it to the default
+branch (drag the contents onto GitHub's "Upload files" page, or commit and
+push). Every installed copy sees it on its next "Check for updates". If a build needs a newer app shell, change
+the version in `Setup.bat`, `setup.sh` and `package.json` (`appShell`); the App
+tab then tells people to run Setup again.
+
+## Tests
+
+    set ELECTRON_RUN_AS_NODE=1
+    runtime\electron.exe test\run.js
+
+(or `node test/run.js` where Node.js is installed). The tests run the app
+against stand-ins for KoboldCpp, the hosted services and GitHub. They cover
+lore selection, context trimming, memory, saving, model loading and
+switching, crashes, updating and backups. They use temporary folders and do
+not touch `data/`.
