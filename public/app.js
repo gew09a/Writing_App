@@ -614,14 +614,22 @@ async function renderApp(fresh) {
   const c = S.updateCheck;
   const busy = S.updating;
   const status = el('div', { class: 'status' },
-    el('strong', { text: `Writing App ${u.version}` }),
-    el('span', { class: 'quiet', text: u.installed ? `Build ${u.installed.short}${u.installed.date ? ` from ${shortDate(u.installed.date)}` : ''}, installed by the updater.` : 'This copy has not been updated from here yet.' }));
+    el('strong', { text: `Writing App, version ${u.version}` }),
+    el('span', { class: 'quiet', text: u.installed ? `Build ${u.installed.short}${u.installed.date ? ` from ${shortDate(u.installed.date)}` : ''}, installed by the updater.` : 'Installed from a download; not yet updated from here.' }));
   if (u.shellMismatch) status.append(el('span', { class: 'error', text: ` This build expects app shell ${u.shellWanted} and ${u.shell} is installed. Close the app, delete the runtime folder and run Setup again.` }));
 
   let result = null;
   if (S.updateMessage) result = el('p', { class: S.updateError ? 'error' : 'quiet', text: S.updateMessage });
-  else if (c && c.upToDate) result = el('p', { class: 'quiet', text: `Up to date. The newest build on GitHub is ${c.remote.short}${c.remote.date ? ` from ${shortDate(c.remote.date)}` : ''}.` });
-  else if (c) result = el('p', { class: 'quiet', text: `${c.known ? 'A newer build is available' : 'Newest build on GitHub'}: ${c.remote.short}${c.remote.date ? ` from ${shortDate(c.remote.date)}` : ''}, "${c.remote.message}".` });
+  else if (c) {
+    const build = `build ${c.remote.short}${c.remote.date ? ` from ${shortDate(c.remote.date)}` : ''}`;
+    const theirs = c.remote.version;
+    let text;
+    if (c.upToDate) text = `Up to date. You have the newest build (${theirs ? `version ${theirs}, ` : ''}${build}).`;
+    else if (theirs && theirs !== c.localVersion) text = `Version ${theirs} is available; this copy is ${c.localVersion || 'older'}. Latest change: "${c.remote.message}" (${build}).`;
+    else if (c.known) text = `A newer build is available: "${c.remote.message}" (${build}).`;
+    else text = `The newest on GitHub is ${theirs ? `version ${theirs}, ` : ''}${build}: "${c.remote.message}". This copy has the same version number but was not installed by the updater, so it can't tell whether it is that exact build. Updating is safe either way.`;
+    result = el('p', { class: c.upToDate ? 'quiet' : 'update-news', text });
+  }
 
   const canInstall = c && !c.upToDate && !u.gitClone && !u.workingCopy && !busy;
   // Don't rebuild the box someone is typing in.
@@ -637,7 +645,9 @@ async function renderApp(fresh) {
       renderApp();
     } }), u.sourceFrom === 'package' ? 'The GitHub repository this copy came from. It is public, so no sign-in is needed.' : 'The public GitHub repository to fetch new builds from: owner/name, or paste its address.'),
     el('div', { class: 'actions' },
-      el('button', { text: busy === 'check' ? 'Checking…' : 'Check for updates', disabled: !u.source || !!busy, onclick: async () => {
+      el('button', { text: busy === 'check' ? 'Checking…' : 'Check for updates', disabled: !!busy, onclick: async () => {
+        // Never a dead button: with nowhere to check, say what is missing.
+        if (!u.source) { S.updateMessage = 'Type the GitHub repository into "Update from" first (owner/name, or paste its address), then check again.'; S.updateError = true; renderApp(); return; }
         S.updating = 'check'; S.updateMessage = ''; S.updateError = false; renderApp();
         try { S.updateCheck = await api('POST', '/api/update/check'); } catch (e) { S.updateCheck = null; S.updateMessage = e.message; S.updateError = true; }
         S.updating = null; renderApp();

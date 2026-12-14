@@ -95,6 +95,7 @@ const cloud = http.createServer((req, res) => {
       if (g.down) { res.writeHead(503); return res.end('{}'); }
       if (req.url === '/gh/repos/someone/writing-app') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ default_branch: 'trunk' })); }
       if (req.url === '/gh/repos/someone/writing-app/commits/trunk') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ sha: g.sha, commit: { message: g.message + '\n\nlonger description', committer: { date: '2026-12-20T10:00:00Z' } } })); }
+      if (req.url === `/gh/repos/someone/writing-app/contents/package.json?ref=${g.sha}` && g.version) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ encoding: 'base64', content: Buffer.from(JSON.stringify({ name: 'writing-app', version: g.version })).toString('base64') })); }
       if (req.url === `/dl/someone/writing-app/tar.gz/${g.sha}`) { res.writeHead(200, { 'Content-Type': 'application/x-gzip' }); return res.end(g.tarball); }
       res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end('{"message":"Not Found"}');
     }
@@ -890,6 +891,8 @@ const cloud = http.createServer((req, res) => {
       next['data/config.json'] = Buffer.from('{"hijacked":true}');
       next['runtime/electron.exe'] = Buffer.from('replaced shell');
       const good = tarball('someone-writing-app-abc1234', next);
+      const thisVersion = JSON.parse(current['package.json']).version;
+      assert.ok(/^\d+\.\d+\.\d+$/.test(thisVersion) && thisVersion !== '1.0.0', 'every published build carries its own version number');
 
       await test('the published build names a GitHub repository to update from', () => {
         const named = JSON.parse(current['package.json']).repository;
@@ -897,16 +900,20 @@ const cloud = http.createServer((req, res) => {
       });
       await test('with no update source set, it says what to do', async () => {
         const st = (await call('GET', '/api/update')).json;
-        assert.ok(st.source === '' && st.version === '1.0.0' && !st.gitClone);
+        assert.ok(st.source === '' && st.version === thisVersion && !st.gitClone);
         const r = await call('POST', '/api/update/check');
         assert.ok(r.status === 400 && /Set where updates come from/.test(r.json.error));
         assert.strictEqual((await call('PUT', '/api/update/source', { repo: 'not a repo' })).status, 400);
         assert.strictEqual((await call('PUT', '/api/update/source', { repo: 'https://github.com/someone/writing-app' })).json.source, 'someone/writing-app');
       });
       await test('checking finds the newest build on the default branch', async () => {
-        global.fakeGitHub = { sha: 'abc1234def5678abc1234def5678abc1234def56', message: 'Add chat roleplay', tarball: good };
+        global.fakeGitHub = { sha: 'abc1234def5678abc1234def5678abc1234def56', message: 'Add chat roleplay', tarball: good, version: '9.9.9' };
         const r = (await call('POST', '/api/update/check')).json;
         assert.deepStrictEqual([r.remote.short, r.remote.message, r.upToDate, r.known], ['abc1234', 'Add chat roleplay', false, false]);
+        assert.deepStrictEqual([r.remote.version, r.localVersion], ['9.9.9', thisVersion], 'it can say which version is on offer and which this copy is');
+        global.fakeGitHub.version = '';
+        assert.strictEqual((await call('POST', '/api/update/check')).json.remote.version, '', 'a missing version number is not an error');
+        global.fakeGitHub.version = '9.9.9';
       });
       await test('GitHub unreachable or repository missing: clear message, nothing changed', async () => {
         global.fakeGitHub.down = true;
@@ -921,7 +928,7 @@ const cloud = http.createServer((req, res) => {
         global.fakeGitHub.tarball = tarball('someone-writing-app-abc1234', broken);
         const r = await call('POST', '/api/update/install');
         assert.ok(r.status === 502 && /has an error in server\.js/.test(r.json.error) && /Nothing was changed/.test(r.json.error), JSON.stringify(r.json));
-        assert.strictEqual(JSON.parse(fs.readFileSync(path.join(copy, 'package.json'), 'utf8')).version, '1.0.0');
+        assert.strictEqual(JSON.parse(fs.readFileSync(path.join(copy, 'package.json'), 'utf8')).version, thisVersion);
         const notApp = tarball('x', { 'README.md': Buffer.from('some other project') });
         global.fakeGitHub.tarball = notApp;
         assert.ok(/isn't a Writing App build/.test((await call('POST', '/api/update/install')).json.error));

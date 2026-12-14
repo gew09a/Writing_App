@@ -203,6 +203,7 @@ summary { font-weight: 600; cursor: pointer; margin-bottom: 10px; }
 .status strong { display: block; }
 .status pre { margin: 8px 0 0; font: 11.5px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; color: var(--muted); max-height: 150px; overflow: auto; }
 
+.update-news { border-left: 3px solid var(--mark); padding-left: 10px; margin: 0 0 12px; }
 .plain-list { margin: 0 0 12px; padding-left: 18px; color: var(--muted); font-size: 12.5px; }
 .path { font: 12px/1.4 ui-monospace, Consolas, monospace; word-break: break-all; color: var(--muted); margin: 0 0 12px; }
 

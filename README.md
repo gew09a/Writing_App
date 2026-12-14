@@ -194,6 +194,9 @@ computer in plain text and are sent only to that service.
 
 ## Publishing a new build (for the owner)
 
+Raise `version` in `package.json` with every build; it is the number people
+see on the App tab and the one "Check for updates" compares.
+
 Everything in this folder is the repository: upload all of it to the default
 branch (drag the contents onto GitHub's "Upload files" page, or commit and
 push). Every installed copy sees it on its next "Check for updates". If a build needs a newer app shell, change
