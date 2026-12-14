@@ -156,7 +156,7 @@ route('PUT', /^\/api\/connections\/([\w-]+)$/, async (m, body) => {
   }
   if ('contextLength' in body) conn.contextLength = Math.round(num(body.contextLength, 512, 2000000, conn.contextLength));
   if ('maxOutput' in body) conn.maxOutput = Math.round(num(body.maxOutput, 16, 32000, conn.maxOutput));
-  if ('editorMaxOutput' in body) conn.editorMaxOutput = Math.round(num(body.editorMaxOutput, 200, 64000, conn.editorMaxOutput || 3000));
+  if ('editorMaxOutput' in body) conn.editorMaxOutput = Math.round(num(body.editorMaxOutput, 200, 64000, conn.editorMaxOutput || 4000));
   if ('editorContextLength' in body && 'editorContextLength' in conn) conn.editorContextLength = Math.round(num(body.editorContextLength, 512, 2000000, conn.editorContextLength));
   if ('temperature' in body) conn.temperature = num(body.temperature, 0, 5, conn.temperature);
   if ('minP' in body && 'minP' in conn) conn.minP = num(body.minP, 0, 1, conn.minP);
@@ -333,7 +333,7 @@ async function handleEditor(req, res, m, body) {
       if (!info.running) throw httpError(409, kobold.status().status === 'loading' ? 'The model is still loading. Try again once it says Ready.' : `KoboldCpp isn't running at ${conn.baseUrl}. Load the editor's model first.`);
       if (info.maxContext) ctx = Math.min(ctx, info.maxContext);
     }
-    const maxOutput = Math.min(Math.round(num(conn.editorMaxOutput, 200, 64000, 3000)), Math.floor(ctx / 2));
+    const maxOutput = Math.min(Math.round(num(conn.editorMaxOutput, 200, 64000, 4000)), Math.floor(ctx / 2));
     const brief = editor.readBrief(p);
     const built = editor.build({ globalInstructions: cfg.globalInstructions, project: p, notes: notesFor(p, true), story: body.story, messages: body.messages, ctx, maxOutput, sample: conn.type === 'sample', brief: brief.text });
     res.writeHead(200, Object.assign({ 'Content-Type': 'application/x-ndjson; charset=utf-8' }, CLEAN_HEADERS));

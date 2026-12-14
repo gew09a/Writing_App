@@ -613,7 +613,7 @@ const cloud = http.createServer((req, res) => {
       assert.ok(sys.includes('(document: Drafts/Chapter 1.md)'));
       assert.ok(g.meta.shown.includes('Lore/Heron.md') && !g.meta.shown.includes('Lore/Unused Place.md') && !g.meta.shown.includes('Drafts/Chapter 1.md') && !g.meta.shown.includes('Style.md'));
       assert.ok(sys.includes('- Lore/Unused Place.md'), 'a switched-off note is listed by name only');
-      assert.strictEqual(sent.max_tokens, 3000);
+      assert.strictEqual(sent.max_tokens, 4000);
       assert.ok(g.meta.breakdown.used <= 8192);
       await api('PUT', '/api/config', { globalInstructions: '' });
     });
@@ -662,6 +662,14 @@ const cloud = http.createServer((req, res) => {
       const at = sys.indexOf('# Your brief from earlier sessions\n## Where things stand\nThe tug has reached Kessa Deep.');
       assert.ok(at > 0 && at < sys.indexOf('# Lore notes as they are now') && !sys.includes('lore: off\n---\n\n## Where'), 'shown ahead of the lore, without its front matter');
       assert.ok(Changes.parseChanges(g.text).brief && !Changes.parseChanges(g.text).text.includes('Where things stand'), 'and kept out of what the author reads as the answer');
+    });
+    await test('a full-length brief (about 1000 words) is read whole, even at a modest context', async () => {
+      const long = Array.from({ length: 115 }, (_, i) => `- Point ${i + 1}: something to carry forward next run.`).join('\n') + '\nLAST-LINE-OF-BRIEF';
+      assert.ok(long.split(/\s+/).length >= 1000);
+      fs.writeFileSync(briefFile, `---\nlore: off\n---\n\n${long}\n`);
+      await edit(pid, { story: 'x', messages: [{ role: 'user', content: 'CUT BRIEF so this one is kept' }] });
+      const sys = JSON.parse(fs.readFileSync(record, 'utf8')).body.messages[0].content;
+      assert.ok(sys.includes('LAST-LINE-OF-BRIEF') && sys.includes('at most about 1000 words'));
     });
     await test('your own edits to the brief are what it reads; a cut-off rewrite never replaces it', async () => {
       fs.writeFileSync(briefFile, '---\nlore: off\n---\n\nAUTHOR EDIT: watch the Orrin subplot.\n');

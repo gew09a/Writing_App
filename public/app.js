@@ -885,7 +885,7 @@ function wholeSentences(c) {
 function editorFields(c) {
   return [
     el('h3', { text: 'Editor' }),
-    field('Reply length', numberInput(c.editorMaxOutput || 3000, { min: 200, max: 64000, step: 500 }, (v) => saveConn(c.id, { editorMaxOutput: v })), 'Tokens per answer, including any thinking the model does first. Reasoning models need a lot; raise this if answers come back empty or cut off.'),
+    field('Reply length', numberInput(c.editorMaxOutput || 4000, { min: 200, max: 64000, step: 500 }, (v) => saveConn(c.id, { editorMaxOutput: v })), 'Tokens per answer, including any thinking the model does first. Reasoning models need a lot; raise this if answers come back empty or cut off.'),
   ];
 }
 
