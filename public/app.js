@@ -486,6 +486,11 @@ async function generate(direction) {
         const ev = JSON.parse(line);
         if (ev.type === 'meta') { S.preview = Object.assign({}, S.preview, ev); renderMeter(); if (S.tab === 'lore') renderLore(); }
         else if (ev.type === 'text') appendText(gen, ev.text);
+        else if (ev.type === 'done' && typeof ev.keep === 'number' && ev.keep < gen.text.length) {
+          // The reply ran out mid-sentence: keep the whole sentences, drop the fragment.
+          gen.text = gen.text.slice(0, ev.keep);
+          editor.value = editor.value.slice(0, gen.start + ev.keep);
+        }
         else if (ev.type === 'error') throw new Error(ev.message);
       }
     }
@@ -573,7 +578,24 @@ function renderTab() {
   else renderProject();
 }
 
-// ----- app tab: updates and backups
+// ----- app tab: global instructions, updates and backups
+
+const saveGlobal = debounce(async () => {
+  try { await api('PUT', '/api/config', { globalInstructions: S.config.globalInstructions || '' }); schedulePreview.now(); } catch (e) { showBanner(`Couldn't save: ${e.message}`); }
+}, 500);
+
+function globalInstructionsField() {
+  const approx = (s) => `about ${fmt(Math.ceil((s || '').trim().length / 3.6))} tokens`;
+  const count = el('span', { class: 'count', text: approx(S.config.globalInstructions) });
+  const area = el('textarea', { id: 'globalInstructions', class: 'tall', placeholder: 'Verbs carry the weight.\nDialogue gets a tag or a beat at least every other line.\nNo single-line narration paragraphs.', oninput: (e) => {
+    S.config.globalInstructions = e.target.value;
+    count.textContent = approx(e.target.value);
+    saveGlobal();
+  } });
+  area.value = S.config.globalInstructions || '';
+  return el('label', { class: 'field' }, el('span', {}, 'Global instructions', count), area,
+    el('small', { text: 'Sent first with every request, in every project, ahead of that project\'s own writing instructions. For how the model should write in general: your style rules, habits to avoid. It is never part of the story text. Kept on this computer.' }));
+}
 
 const shortDate = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }); };
 
@@ -596,7 +618,13 @@ async function renderApp(fresh) {
   else if (c) result = el('p', { class: 'quiet', text: `${c.known ? 'A newer build is available' : 'Newest build on GitHub'}: ${c.remote.short}${c.remote.date ? ` from ${shortDate(c.remote.date)}` : ''}, "${c.remote.message}".` });
 
   const canInstall = c && !c.upToDate && !u.gitClone && !u.workingCopy && !busy;
+  // Don't rebuild the box someone is typing in.
+  const box = document.activeElement && document.activeElement.id === 'globalInstructions' ? document.activeElement : null;
+  const caret = box ? [box.selectionStart, box.selectionEnd, box.scrollTop] : null;
+  const globalField = box ? box.closest('.field') : globalInstructionsField();
   tab.replaceChildren(...[
+    globalField,
+    el('h3', { text: 'Updates' }),
     status,
     field('Update from', el('input', { type: 'text', value: u.source, placeholder: 'owner/name', autocomplete: 'off', onchange: async (e) => {
       try { S.update = await api('PUT', '/api/update/source', { repo: e.target.value }); S.updateCheck = null; S.updateMessage = ''; } catch (err) { S.updateMessage = err.message; S.updateError = true; }
@@ -625,6 +653,7 @@ async function renderApp(fresh) {
       } }),
       el('button', { text: 'Open backups folder', onclick: async () => { try { await api('POST', '/api/backup/open'); } catch (e) { showBanner(e.message); } } })),
   ].filter(Boolean));
+  if (box) { box.focus({ preventScroll: true }); box.setSelectionRange(caret[0], caret[1]); box.scrollTop = caret[2]; }
 }
 
 async function installUpdate() {
@@ -831,9 +860,16 @@ function renderModel() {
       el('div', { class: 'status' }, el('strong', { text: 'Sample text, no model' }),
         el('span', { class: 'quiet', text: 'Continue writes placeholder text that begins with a report of what the request carried: which lore notes, how much story, the memory, author\'s note and direction. Use it to check everything except the model itself, then switch to KoboldCpp or a hosted service in the picker above.' })),
       field('Context length', numberInput(c.contextLength, { min: 1000, max: 2000000, step: 1000 }, (v) => saveConn(c.id, { contextLength: v })), 'Set this low (say 2000) to watch a long story being trimmed.'),
-      field('Reply length', numberInput(c.maxOutput, { min: 16, max: 32000, step: 50 }, (v) => saveConn(c.id, { maxOutput: v }))),
+      field('Reply length', numberInput(c.maxOutput, { min: 16, max: 32000, step: 50 }, (v) => saveConn(c.id, { maxOutput: v })), 'Set this low (say 40) to see a passage being cut and tidied to whole sentences.'),
+      wholeSentences(c),
     );
   } else renderCloud(tab, c);
+}
+
+function wholeSentences(c) {
+  return el('label', { class: 'check' },
+    el('input', Object.assign({ type: 'checkbox', onchange: (e) => saveConn(c.id, { trimIncomplete: e.target.checked }) }, c.trimIncomplete !== false ? { checked: true } : {})),
+    el('span', {}, 'End each passage on a complete sentence', el('small', { text: 'If the reply length runs out part-way through a sentence, the dangling fragment is dropped.' })));
 }
 
 function writingFields(c) {
@@ -842,6 +878,7 @@ function writingFields(c) {
     el('div', { class: 'pair' },
       field('Reply length', numberInput(c.maxOutput, { min: 16, max: 32000, step: 50 }, (v) => saveConn(c.id, { maxOutput: v })), 'Tokens per passage. 400 is about 300 words.'),
       field('Temperature', numberInput(c.temperature, { min: 0, max: 2, step: 0.05 }, (v) => saveConn(c.id, { temperature: v })), 'Higher is looser.')),
+    wholeSentences(c),
   ];
 }
 
@@ -978,7 +1015,7 @@ function renderProject() {
     field('Writing instructions', el('select', { onchange: async (e) => { await save({ instructionsPath: e.target.value }); await refreshNotes(); } },
       el('option', { value: '', text: 'Built-in (continue in the same voice)' }),
       ...S.notes.filter((n) => n.rel !== p.documentPath).map((n) => el('option', { value: n.rel, text: n.rel.replace(/\.md$/i, ''), selected: n.rel === p.instructionsPath }))),
-    'A note that tells the model how to write: style rules, point of view, what to avoid. It is sent first, every time.'),
+    'A note with instructions for this project only: point of view, tense, what this story needs. It follows the global instructions (App tab).'),
     el('h3', { text: 'Lore' }),
     el('div', { class: 'pair' },
       field('Lore budget', numberInput(p.loreBudgetPct, { min: 0, max: 80, step: 5 }, (v) => save({ loreBudgetPct: v })), 'Percent of the context that lore may fill.'),

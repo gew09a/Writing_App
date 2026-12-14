@@ -120,7 +120,7 @@ async function build(project, { story, direction }, { exact }) {
     count = async (s) => { try { return await backends.koboldCount(conn, s); } catch (e) { return prompt.estimateTokens(s); } };
   }
   const style = conn.type === 'kobold' && conn.promptStyle === 'raw' ? 'raw' : 'chat';
-  const built = await prompt.assemble({ instructions, memory, authorsNote, loreText: lore.text, story, direction, ctx, maxOutput, style, count });
+  const built = await prompt.assemble({ globalInstructions: cfg.globalInstructions, instructions, memory, authorsNote, loreText: lore.text, story, direction, ctx, maxOutput, style, count });
   return { conn, built, lore, story, info, direction, authorsNote };
 }
 
@@ -141,6 +141,7 @@ route('PUT', /^\/api\/config$/, async (m, body) => {
   if ('activeProject' in body) cfg.activeProject = body.activeProject;
   if (THEMES.includes(body.theme)) cfg.theme = body.theme;
   if ('fontSize' in body) cfg.fontSize = num(body.fontSize, 12, 32, 19);
+  if (typeof body.globalInstructions === 'string') cfg.globalInstructions = body.globalInstructions.slice(0, 60000);
   store.saveConfig();
   return { config: store.publicConfig() };
 });
@@ -157,6 +158,7 @@ route('PUT', /^\/api\/connections\/([\w-]+)$/, async (m, body) => {
   if ('minP' in body && 'minP' in conn) conn.minP = num(body.minP, 0, 1, conn.minP);
   if ('repPen' in body && 'repPen' in conn) conn.repPen = num(body.repPen, 1, 2, conn.repPen);
   if (['chat', 'raw'].includes(body.promptStyle) && 'promptStyle' in conn) conn.promptStyle = body.promptStyle;
+  if (typeof body.trimIncomplete === 'boolean') conn.trimIncomplete = body.trimIncomplete;
   if ('apiKey' in conn) {
     if (typeof body.apiKey === 'string' && body.apiKey.trim()) conn.apiKey = body.apiKey.trim();
     if (body.clearKey === true) conn.apiKey = '';
@@ -351,6 +353,7 @@ async function handleGenerate(req, res, m, body) {
     const report = [
       `This request carried ${inc.length} lore ${inc.length === 1 ? 'note' : 'notes'}${inc.length ? ` (${inc.map((i) => i.title).join(', ')})` : ''}`,
       `${bd.story} tokens of story${b.built.truncated ? ' with the earliest text left out' : ''}`,
+      (store.loadConfig().globalInstructions || '').trim() ? `global instructions of ${prompt.estimateTokens(store.loadConfig().globalInstructions.trim())} tokens` : 'no global instructions',
       p.memory && p.memory.trim() ? `memory of ${prompt.estimateTokens(p.memory.trim())} tokens` : 'no memory',
       b.authorsNote.trim() ? `author's note "${b.authorsNote.trim()}"` : "no author's note",
       b.direction ? `direction "${b.direction}"` : 'no direction',
@@ -360,6 +363,7 @@ async function handleGenerate(req, res, m, body) {
     let started = false;
     let pending = '';
     let total = 0;
+    let emitted = '';
     let finish = null;
     for (;;) {
       const step = await gen.next();
@@ -375,6 +379,7 @@ async function handleGenerate(req, res, m, body) {
         started = true;
       }
       total += text.length;
+      emitted += text;
       write({ type: 'text', text });
     }
     if (!total && !ac.signal.aborted) {
@@ -382,7 +387,15 @@ async function handleGenerate(req, res, m, body) {
         ? 'The model used its whole reply length without writing any story text (thinking models can do this). Raise the reply length and try again.'
         : 'The model returned no text.');
     }
-    write({ type: 'done', reason: finish || 'stop' });
+    // When the reply length runs out part-way through a sentence, say how much of
+    // the text is whole sentences so the page can drop the dangling fragment.
+    const done = { type: 'done', reason: finish || 'stop' };
+    if (finish === 'length' && conn.trimIncomplete !== false) {
+      const lead = emitted.length - emitted.trimStart().length;
+      const end = prompt.lastSentenceEnd(emitted);
+      if (end > lead && end < emitted.length) done.keep = end;
+    }
+    write(done);
   } catch (e) {
     if (ac.signal.aborted) {
       if (conn && conn.type === 'kobold') backends.koboldAbort(conn);

@@ -158,9 +158,15 @@ summary { font-weight: 600; cursor: pointer; margin-bottom: 10px; }
 .plain-list { margin: 0 0 12px; padding-left: 18px; color: var(--muted); font-size: 12.5px; }
 .path { font: 12px/1.4 ui-monospace, Consolas, monospace; word-break: break-all; color: var(--muted); margin: 0 0 12px; }
 
+.check { display: flex; gap: 9px; align-items: flex-start; margin: 0 0 14px; cursor: pointer; }
+.check input { margin-top: 3px; flex: none; }
+.check span { font-weight: 600; }
+.check small { display: block; font-weight: 400; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+
 /* Memory tab */
 .field textarea { width: 100%; min-height: 150px; resize: vertical; background: var(--page); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; line-height: 1.5; }
 .field textarea.short { min-height: 74px; }
+.field textarea.tall { min-height: 230px; }
 .field .count { float: right; font-weight: 400; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 
 /* Lore list */

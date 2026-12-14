@@ -45,7 +45,11 @@ inside the app's `data` folder and switches the model picker to **Sample (no mod
 8. **Context trimming.** On the Model tab set Context length to 2000, then
    paste a very long text into the editor. The Story figure stops growing and
    "(earlier text left out)" appears, while memory, lore and instructions stay.
-9. **Color scheme.** The picker in the top bar has System, Light, Dark,
+9. **Global instructions.** On the App tab, type a line into Global
+   instructions. Press Continue: the report now gives their size. **Show what
+   gets sent** shows them at the very top, before the Style Guide note, in
+   this project and any other.
+10. **Color scheme.** The picker in the top bar has System, Light, Dark,
    Claude and Claude dark.
 
 Removing the sample project (Project tab) and opening it again gives you a

@@ -84,6 +84,29 @@ fit, the oldest text is left out; instructions, memory and lore are kept.
 **Writing instructions** (Project tab) can be any note: a style guide, point
 of view rules, things to avoid.
 
+## Global instructions
+
+App tab, at the top. Whatever is written there is sent first with every
+request, in every project, ahead of the project's own writing instructions.
+It is for how the model should write in general (style rules, habits to
+avoid) and is never part of the story text. It is kept in `data/` on each
+computer, so set it once per computer.
+
+The box takes a long ruleset (up to about 60,000 characters); the Instructions
+figure under the editor shows what it costs in tokens.
+
+Two things are handled for you whatever the rules say:
+
+- Every request ends by asking the model to stop on a complete sentence with
+  the scene still in progress, not to wrap it up or skip ahead.
+- If the reply length still runs out mid-sentence, the dangling fragment is
+  dropped ("End each passage on a complete sentence", Model tab; on by
+  default).
+
+Order of what the model receives: global instructions, the project's writing
+instructions (or the built-in ones), memory, lore, the story, then the
+author's note and direction.
+
 ## Memory and author's note
 
 Both are on the Memory tab and are saved per project.

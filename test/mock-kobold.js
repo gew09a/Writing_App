@@ -34,6 +34,12 @@ setTimeout(() => {
       const delay = Number(process.env.MOCK_DELAY || 2);
       const tick = () => {
         if (res.destroyed) return;
+        if (asked.includes('CUT SHORT') && i === 14) {
+          // The reply length ran out: stop part-way through a sentence.
+          res.write(`data: ${JSON.stringify({ choices: [chat ? { delta: {}, finish_reason: 'length' } : { text: '', finish_reason: 'length' }] })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          return res.end();
+        }
         if (i >= pieces.length) {
           res.write(`data: ${JSON.stringify({ choices: [chat ? { delta: {}, finish_reason: 'stop' } : { text: '', finish_reason: 'stop' }] })}\n\n`);
           res.write('data: [DONE]\n\n');

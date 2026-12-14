@@ -461,6 +461,28 @@ const cloud = http.createServer((req, res) => {
       assert.ok(r.breakdown.memory >= 10, JSON.stringify(r.breakdown));
       assert.strictEqual((await api('GET', '/api/state')).json.projects.find((p) => p.id === pid).authorsNote, 'Keep it tense.\nNo rescue.');
     });
+    await test('global instructions lead every request, in every project, ahead of the project\'s own', async () => {
+      const before = (await api('POST', `/api/projects/${pid}/preview`, { story: 'Mara waited.', full: true })).json;
+      assert.ok(before.text.startsWith('Write in close third person'), 'with none set, the project note comes first');
+      const saved = (await api('PUT', '/api/config', { globalInstructions: '  GLOBAL-RULE: verbs carry the weight.\nNo single-line narration paragraphs.  ' })).json.config;
+      assert.ok(saved.globalInstructions.includes('GLOBAL-RULE'));
+      const r = (await api('POST', `/api/projects/${pid}/preview`, { story: 'Mara waited.', full: true })).json;
+      assert.ok(r.text.startsWith('GLOBAL-RULE: verbs carry the weight.\nNo single-line narration paragraphs.\n\nWrite in close third person'), JSON.stringify(r.text.slice(0, 120)));
+      assert.ok(r.text.indexOf('GLOBAL-RULE') < r.text.indexOf('# Memory') && r.text.indexOf('# Memory') < r.text.indexOf('Mara waited.'), 'it sits outside the story');
+      assert.ok(r.breakdown.instructions > before.breakdown.instructions + 8, 'and is counted in the instructions figure');
+      // A second project with no instructions note of its own still gets it, followed by the built-in ones.
+      const p2 = (await api('POST', '/api/projects', { name: 'Second', vaultPath: vaultDir })).json.project.id;
+      const r2 = (await api('POST', `/api/projects/${p2}/preview`, { story: 'x', full: true })).json;
+      assert.ok(r2.text.startsWith('GLOBAL-RULE') && r2.text.includes('You are co-writing a piece of fiction'));
+      await api('DELETE', `/api/projects/${p2}`);
+      await api('PUT', '/api/config', { activeProject: pid });
+      await api('PUT', '/api/connections/kobold', { promptStyle: 'raw' });
+      assert.ok((await api('POST', `/api/projects/${pid}/preview`, { story: 'One.', full: true })).json.text.startsWith('GLOBAL-RULE'), 'plain-continuation mode too');
+      await api('PUT', '/api/connections/kobold', { promptStyle: 'chat' });
+      assert.ok((await api('GET', '/api/state')).json.config.globalInstructions.includes('GLOBAL-RULE'), 'it is remembered');
+      await api('PUT', '/api/config', { globalInstructions: '' });
+      assert.ok((await api('POST', `/api/projects/${pid}/preview`, { story: 'Mara waited.', full: true })).json.text.startsWith('Write in close third person'), 'clearing it removes it');
+    });
     await test("in plain-continuation mode the note is placed just above the last paragraph", async () => {
       await api('PUT', '/api/connections/kobold', { promptStyle: 'raw' });
       const t = (await api('POST', `/api/projects/${pid}/preview`, { story: 'One.\n\nTwo.\n\nThree.', full: true })).json.text;
@@ -503,6 +525,32 @@ const cloud = http.createServer((req, res) => {
       const g = await generate(pid, { story: '\udc00Mara waited.' });
       assert.strictEqual(g.error, undefined);
       assert.ok(!/[\udc00-\udfff]/.test(JSON.parse(fs.readFileSync(record, 'utf8')).body.messages[1].content.replace(/[\ud800-\udbff][\udc00-\udfff]/g, '')));
+    });
+    await test('a reply cut off by the length limit is tidied to whole sentences', async () => {
+      const { lastSentenceEnd } = require('../lib/prompt');
+      const cases = [['He ran. She', 7], ['"Go," she said. "Now', 15], ['He stopped\u2014', -1], ['"Wait\u2014" He', 7], ['Really?! "Yes."  And then', 15], ['one long clause with no end', -1], ['Done.', 5], ['It faded\u2026 and', 9], ['*She left.* Then', 11]];
+      for (const [text, want] of cases) assert.strictEqual(lastSentenceEnd(text), want, JSON.stringify(text));
+      const g = await generate(pid, { story: 'CUT SHORT. Mara waited.' });
+      assert.strictEqual(g.error, undefined);
+      const done = g.events[g.events.length - 1];
+      assert.strictEqual(done.reason, 'length');
+      assert.ok(!/[.!?]$/.test(g.text.trim()), 'the stream itself ended mid-sentence: ' + JSON.stringify(g.text.slice(-30)));
+      assert.strictEqual(g.text.slice(0, done.keep), '\n\nThe door gave way under her shoulder.');
+      await api('PUT', '/api/connections/kobold', { trimIncomplete: false });
+      const raw2 = await generate(pid, { story: 'CUT SHORT. Mara waited.' });
+      assert.strictEqual(raw2.events[raw2.events.length - 1].keep, undefined, 'switched off, the fragment is left alone');
+      await api('PUT', '/api/connections/kobold', { trimIncomplete: true });
+      const whole = await generate(pid, { story: 'Mara waited.' });
+      assert.strictEqual(whole.events[whole.events.length - 1].keep, undefined, 'a reply that ended by itself is never trimmed');
+    });
+    await test('the closing instruction asks for a clean stop without wrapping the scene up', async () => {
+      const t = (await api('POST', `/api/projects/${pid}/preview`, { story: 'Mara waited.', full: true })).json.text;
+      assert.ok(/End on a complete sentence with the scene still in progress: don't conclude it/.test(t.slice(t.indexOf('# Your task'))));
+      assert.ok(!/standing rules/.test(t));
+      await api('PUT', '/api/config', { globalInstructions: 'RULES' });
+      const t2 = (await api('POST', `/api/projects/${pid}/preview`, { story: 'Mara waited.', full: true })).json.text;
+      assert.ok(/Keep to the author's standing rules given at the start\.$/.test(t2.trim()), 'with global instructions set, the last line points back at them');
+      await api('PUT', '/api/config', { globalInstructions: '' });
     });
     await test('a model that only thinks and never writes is explained', async () => {
       const g = await generate(pid, { story: 'Mara waited. THINK FOREVER' });
@@ -552,7 +600,7 @@ const cloud = http.createServer((req, res) => {
       assert.strictEqual(g.error, undefined);
       assert.ok(doc.content.endsWith('move.\n'), 'the sample file ends with a single line break, like most files');
       assert.ok((doc.content + g.text).includes('began to move.\n\n[Sample text. No model is running. This request carried 5 lore notes ('), JSON.stringify(g.text.slice(0, 90)));
-      for (const t of ['Rules of the Deep', 'Mara Venn', 'Oskar Dreyl', 'Heron', 'Kessa Deep', 'memory of', "author's note \"Slow, tense, physical. Stay with the hatch.\"", 'direction "They go in."']) assert.ok(g.text.includes(t), t);
+      for (const t of ['Rules of the Deep', 'Mara Venn', 'Oskar Dreyl', 'Heron', 'Kessa Deep', 'no global instructions', 'memory of', "author's note \"Slow, tense, physical. Stay with the hatch.\"", 'direction "They go in."']) assert.ok(g.text.includes(t), t);
       assert.ok(!fs.existsSync(record), 'nothing was sent to KoboldCpp');
       assert.strictEqual(g.events[g.events.length - 1].type, 'done');
     });
