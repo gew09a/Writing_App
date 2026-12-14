@@ -42,6 +42,9 @@ app.commandLine.appendSwitch('disable-background-networking');
 app.commandLine.appendSwitch('disable-component-update');
 
 process.env.WRITING_APP_EMBEDDED = '1';
+// Said plainly in the App tab when the window was started without its sandbox
+// (the Linux launcher does that when the system refuses the sandbox).
+if (app.commandLine.hasSwitch('no-sandbox')) process.env.WRITING_APP_NO_SANDBOX = '1';
 const server = require('../server.js');
 
 // After an update the app restarts itself on the new files.

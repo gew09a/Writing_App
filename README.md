@@ -17,6 +17,13 @@ and Anthropic can be used with a key.
 Nothing else is installed: no Node.js, no browser extension, no service.
 On Linux use `./setup.sh` once, then `./writing-app.sh`.
 
+Some Linux systems (Ubuntu 23.10 and later among them) refuse the window's
+sandbox to an app that was simply unpacked into a folder. The launcher notices,
+says so, and opens the app without the sandbox; the App tab says so too. To
+have the sandbox on, run `./setup.sh sandbox` once. It asks for your password
+and runs two commands: `sudo chown root:root runtime/chrome-sandbox` and
+`sudo chmod 4755 runtime/chrome-sandbox`.
+
 If something does not start, run `Troubleshoot.bat`, which shows the app's
 messages. `Setup.bat` can also be run on its own.
 

@@ -616,6 +616,7 @@ async function renderApp(fresh) {
   const status = el('div', { class: 'status' },
     el('strong', { text: `Writing App, version ${u.version}` }),
     el('span', { class: 'quiet', text: u.installed ? `Build ${u.installed.short}${u.installed.date ? ` from ${shortDate(u.installed.date)}` : ''}, installed by the updater.` : 'Installed from a download; not yet updated from here.' }));
+  if (u.noSandbox) status.append(el('span', { class: 'quiet', text: ' The window is running without its sandbox, because this system would not start it. To switch it on, close the app and run ./setup.sh sandbox in the app folder.' }));
   if (u.shellMismatch) status.append(el('span', { class: 'error', text: ` This build expects app shell ${u.shellWanted} and ${u.shell} is installed. Close the app, delete the runtime folder and run Setup again.` }));
 
   let result = null;

@@ -1039,6 +1039,69 @@ const cloud = http.createServer((req, res) => {
       assert.ok(/REJECTED EADDRINUSE/.test(await run(PORT)));
       assert.ok(fs.existsSync(path.join(tmp, 'data-g', 'app.log')), 'keeps a log file, since the shell has no console');
     });
+    if (process.platform !== 'win32') {
+      // The Linux launcher and setup script, run against a stand-in for the app shell.
+      const { spawnSync } = require('child_process');
+      const stage = (mode) => {
+        const dir = fs.mkdtempSync(path.join(tmp, 'launcher-'));
+        for (const f of ['writing-app.sh', 'setup.sh']) { fs.copyFileSync(path.join(__dirname, '..', f), path.join(dir, f)); fs.chmodSync(path.join(dir, f), 0o755); }
+        fs.mkdirSync(path.join(dir, 'runtime'));
+        fs.mkdirSync(path.join(dir, 'bin'));
+        const stub = ['#!/bin/sh', 'echo "$*" >> calls.txt', 'for a in "$@"; do [ "$a" = "--no-sandbox" ] && exit 0; done',
+          mode === 'sandbox' ? 'echo "[1:FATAL:sandbox/linux/suid/client/setuid_sandbox_host.cc:172] The SUID sandbox helper binary was found, but is not configured correctly. Rather than run without sandboxing I\'m aborting now." >&2; exit 133'
+            : mode === 'other' ? 'echo "something else broke" >&2; exit 7' : 'exit 0', ''].join('\n');
+        fs.writeFileSync(path.join(dir, 'runtime', 'electron'), stub, { mode: 0o755 });
+        fs.writeFileSync(path.join(dir, 'runtime', 'chrome-sandbox'), 'x', { mode: 0o755 });
+        fs.writeFileSync(path.join(dir, 'bin', 'sudo'), `#!/bin/sh\necho "$*" >> "${dir}/sudo.txt"\n`, { mode: 0o755 });
+        const run = (file, args) => spawnSync('sh', [path.join(dir, file), ...args], { encoding: 'utf8', env: Object.assign({}, process.env, { PATH: `${path.join(dir, 'bin')}:${process.env.PATH}` }) });
+        const calls = () => (fs.existsSync(path.join(dir, 'calls.txt')) ? fs.readFileSync(path.join(dir, 'calls.txt'), 'utf8').trim().split('\n') : []);
+        return { dir, run, calls };
+      };
+      await test('Linux launcher: a refused sandbox is explained and the app opens without it', async () => {
+        const s = stage('sandbox');
+        const r = s.run('writing-app.sh', []);
+        assert.strictEqual(r.status, 0, r.stderr);
+        assert.deepStrictEqual(s.calls(), ['.', '. --no-sandbox']);
+        assert.ok(/opening without it/.test(r.stdout) && /setup\.sh sandbox/.test(r.stdout), r.stdout);
+        assert.ok(!/FATAL/.test(r.stderr), 'the raw crash text is replaced by the explanation');
+      });
+      await test('Linux launcher: any other failure is shown as it is and not retried', async () => {
+        const s = stage('other');
+        const r = s.run('writing-app.sh', []);
+        assert.strictEqual(r.status, 7);
+        assert.deepStrictEqual(s.calls(), ['.']);
+        assert.ok(/something else broke/.test(r.stderr) && !/sandbox/.test(r.stdout));
+      });
+      await test('Linux launcher: a normal start says nothing, and --no-sandbox goes straight through', async () => {
+        const s = stage('fine');
+        const r = s.run('writing-app.sh', []);
+        assert.strictEqual(r.status, 0);
+        assert.strictEqual(r.stdout + r.stderr, '');
+        const t = stage('sandbox');
+        const r2 = t.run('writing-app.sh', ['--no-sandbox']);
+        assert.strictEqual(r2.status, 0);
+        assert.deepStrictEqual(t.calls(), ['. --no-sandbox']);
+        assert.strictEqual(r2.stdout, '');
+      });
+      await test('Linux setup: "sandbox" runs exactly the two permission commands on the helper', async () => {
+        const s = stage('fine');
+        const r = s.run('setup.sh', ['sandbox']);
+        assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+        assert.deepStrictEqual(fs.readFileSync(path.join(s.dir, 'sudo.txt'), 'utf8').trim().split('\n'), ['chown root:root runtime/chrome-sandbox', 'chmod 4755 runtime/chrome-sandbox']);
+        fs.rmSync(path.join(s.dir, 'runtime'), { recursive: true });
+        const none = s.run('setup.sh', ['sandbox']);
+        assert.strictEqual(none.status, 1);
+        assert.ok(/not installed yet/.test(none.stdout));
+      });
+    }
+    await test('the App tab is told when the window was started without its sandbox', async () => {
+      assert.strictEqual((await api('GET', '/api/update')).json.noSandbox, false);
+      const b = startApp(18436, path.join(tmp, 'data-ns'), [], { WRITING_APP_NO_SANDBOX: '1' });
+      await b.up;
+      assert.strictEqual((await at(b.base)('GET', '/api/update')).noSandbox, true);
+      b.proc.kill('SIGTERM');
+      await b.exited;
+    });
     await test('after a hard kill, the next start takes back the KoboldCpp left running', async () => {
       const data = path.join(tmp, 'data-e');
       let a = startApp(18432, data, [], {});
