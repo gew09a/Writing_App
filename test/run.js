@@ -1102,6 +1102,108 @@ const cloud = http.createServer((req, res) => {
       b.proc.kill('SIGTERM');
       await b.exited;
     });
+    if (linux) {
+      // Launchers that are not KoboldCpp itself: a script that starts the real
+      // server as its own child, in ways that used to leave it running.
+      const node = process.execPath;
+      const script = (name, body) => { const f = path.join(tmp, name); fs.writeFileSync(f, `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return f; };
+      const wrappers = {
+        'ignores a polite stop': script('wrap-stubborn.sh', `MOCK_IGNORE_TERM=1 "${node}" "${mockExe}" "$@" &\nwait`),
+        'moved itself to another session': script('wrap-session.sh', `setsid "${node}" "${mockExe}" "$@"`),
+        'was left behind by a launcher that exits': script('wrap-daemon.sh', `setsid "${node}" "${mockExe}" "$@" >/dev/null 2>&1 &\nexit 0`),
+      };
+      const serving = () => fetch('http://127.0.0.1:15004/api/v1/model').then((r) => r.ok, () => false);
+      const left = () => procs('mock-kobold.js --model .* --port 15004');
+      const loadWith = async (call, exe) => {
+        await call('PUT', '/api/connections/kobold', { baseUrl: 'http://127.0.0.1:15004', exePath: exe, modelsDir });
+        await call('POST', '/api/kobold/load', { model: models[0].path, contextLength: 4096 });
+        const st = await waitFor(async () => { const s = await call('GET', '/api/kobold'); return s.status === 'ready' || s.status === 'failed' ? s : null; });
+        assert.strictEqual(st.status, 'ready', JSON.stringify(st));
+        assert.ok(await serving());
+      };
+      for (const [what, exe] of Object.entries(wrappers)) {
+        await test(`Unload stops the model server even when it ${what}`, async () => {
+          const b = startApp(18437, path.join(tmp, 'data-w'), [], { WRITING_APP_STOP_WAIT_MS: '1200' });
+          await b.up;
+          const call = at(b.base);
+          try {
+            await loadWith(call, exe);
+            await call('POST', '/api/kobold/stop');
+            assert.strictEqual(await serving(), false, 'nothing answers at the address any more');
+            await waitFor(() => left().length === 0, 2000);
+            assert.deepStrictEqual(left(), []);
+            assert.strictEqual((await call('GET', '/api/kobold')).status, 'stopped');
+          } finally { b.proc.kill('SIGTERM'); await b.exited; for (const p of left()) { try { process.kill(p, 'SIGKILL'); } catch (e) { /* gone */ } } }
+        });
+        await test(`closing the app stops the model server even when it ${what}`, async () => {
+          const b = startApp(18437, path.join(tmp, 'data-w'), [], {});
+          await b.up;
+          try {
+            await loadWith(at(b.base), exe);
+            b.proc.kill('SIGTERM');
+            await b.exited;
+            await waitFor(() => left().length === 0, 4000);
+            assert.deepStrictEqual(left(), []);
+            assert.strictEqual(await serving(), false);
+          } finally { for (const p of left()) { try { process.kill(p, 'SIGKILL'); } catch (e) { /* gone */ } } }
+        });
+      }
+    }
+    if (linux) {
+      await test('Unload answers with what is really there afterwards, and the graphics memory', async () => {
+        const bin = path.join(tmp, 'gpu-bin');
+        fs.mkdirSync(bin, { recursive: true });
+        fs.writeFileSync(path.join(bin, 'nvidia-smi'), '#!/bin/sh\necho "NVIDIA GeForce RTX 3090, 612, 24576"\n', { mode: 0o755 });
+        const b = startApp(18437, path.join(tmp, 'data-w'), [], { PATH: `${bin}:${process.env.PATH}` });
+        await b.up;
+        const call = at(b.base);
+        try {
+          await call('PUT', '/api/connections/kobold', { baseUrl: 'http://127.0.0.1:15004', exePath: mockExe, modelsDir });
+          await call('POST', '/api/kobold/load', { model: models[0].path, contextLength: 4096 });
+          await waitFor(async () => (await call('GET', '/api/kobold')).status === 'ready');
+          const r = await call('POST', '/api/kobold/stop');
+          assert.strictEqual(r.status, 'stopped');
+          assert.strictEqual(r.live.running, false);
+          assert.deepStrictEqual(r.gpu, [{ name: 'NVIDIA GeForce RTX 3090', usedMb: 612, totalMb: 24576 }]);
+        } finally { b.proc.kill('SIGTERM'); await b.exited; }
+      });
+      await test('a server the app did not start: left alone by Unload, stopped only when asked', async () => {
+        const outsider = spawn(process.execPath, [mockExe, '--model', models[0].path, '--port', '15005'], { detached: true, stdio: 'ignore', env: Object.assign({}, process.env, { MOCK_LOAD_MS: '50' }) });
+        outsider.unref();
+        const b = startApp(18437, path.join(tmp, 'data-w'), [], { WRITING_APP_STOP_WAIT_MS: '1500' });
+        await b.up;
+        const call = at(b.base);
+        const up = () => fetch('http://127.0.0.1:15005/api/v1/model').then((r) => r.ok, () => false);
+        try {
+          await waitFor(up);
+          await call('PUT', '/api/connections/kobold', { baseUrl: 'http://127.0.0.1:15005', exePath: mockExe, modelsDir });
+          const seen = await call('GET', '/api/kobold');
+          assert.ok(seen.live.running && !seen.managed);
+          const refused = await call('POST', '/api/kobold/load', { model: models[0].path, contextLength: 4096 });
+          assert.ok(/Stop it/.test(refused.error), JSON.stringify(refused));
+          const plain = await call('POST', '/api/kobold/stop');
+          assert.strictEqual(plain.live.running, true, 'a plain Unload reports it is still there and does not touch it');
+          assert.ok(await up());
+          const asked = await call('POST', '/api/kobold/stop', { outside: true });
+          assert.strictEqual(asked.live.running, false);
+          assert.strictEqual(await up(), false);
+          await waitFor(() => procs('mock-kobold.js --model .* --port 15005').length === 0, 2000);
+        } finally { b.proc.kill('SIGTERM'); await b.exited; try { process.kill(outsider.pid, 'SIGKILL'); } catch (e) { /* gone */ } }
+      });
+    }
+    await test('finding the program on a port: reads the Linux and Windows listings correctly', async () => {
+      const k = require('../lib/kobold.js');
+      assert.deepStrictEqual(k.parseSs('LISTEN 0 128 127.0.0.1:5001 0.0.0.0:* users:(("koboldcpp-linux",pid=4321,fd=7),("koboldcpp-linux",pid=4322,fd=7))\n'), [4321, 4322]);
+      assert.deepStrictEqual(k.parseSs(''), []);
+      const netstat = ['', 'Active Connections', '', '  Proto  Local Address          Foreign Address        State           PID',
+        '  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       1234',
+        '  TCP    127.0.0.1:5001         0.0.0.0:0              LISTENING       4321',
+        '  TCP    127.0.0.1:50010        0.0.0.0:0              LISTENING       999',
+        '  TCP    127.0.0.1:5001         127.0.0.1:60000        ESTABLISHED     777',
+        '  TCP    [::1]:5001             [::]:0                 LISTENING       4321', ''].join('\r\n');
+      assert.deepStrictEqual(k.parseNetstat(netstat, 5001), [4321]);
+      assert.deepStrictEqual(k.parseNetstat(netstat, 500), []);
+    });
     await test('after a hard kill, the next start takes back the KoboldCpp left running', async () => {
       const data = path.join(tmp, 'data-e');
       let a = startApp(18432, data, [], {});

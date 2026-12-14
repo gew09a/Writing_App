@@ -199,10 +199,18 @@ route('POST', /^\/api\/kobold\/load$/, async (m, body) => {
   return kobold.status();
 });
 
-route('POST', /^\/api\/kobold\/stop$/, async () => {
+// Unload, then look: the answer says what is really there afterwards, not what was hoped.
+route('POST', /^\/api\/kobold\/stop$/, async (m, body) => {
+  const k = store.getConnection('kobold');
   await kobold.stop();
+  let live = await backends.koboldInfo(k);
+  // A server the app did not start is only stopped when that is what was asked for.
+  if (live.running && body && body.outside === true) {
+    await kobold.stopOutside(k);
+    live = await backends.koboldInfo(k);
+  }
   koboldCache.at = 0;
-  return kobold.status();
+  return Object.assign(kobold.status(), { live, gpu: kobold.gpuMemory() });
 });
 
 route('POST', /^\/api\/projects$/, async (m, body) => {

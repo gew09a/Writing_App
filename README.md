@@ -59,6 +59,12 @@ What is kept is in plain folders you can see:
 3. **Model tab, Setup.** Paste the path to `koboldcpp.exe` and your models
    folder. Pick a model, set the context length, press Load model. The app
    starts KoboldCpp for you; switching model or context length restarts it.
+   **Unload** stops everything that load started, then checks: it tells you
+   that nothing is answering at the address any more and, where `nvidia-smi`
+   is installed, how much graphics memory is in use now. Closing or updating
+   the app does the same stop. If a server the app did not start is answering
+   at that address, the button reads **Stop it** and stops that one too, after
+   asking.
 
 Then type, or write a direction, and press Continue (Ctrl+Enter). Esc stops.
 

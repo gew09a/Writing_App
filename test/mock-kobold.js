@@ -10,6 +10,7 @@ const model = arg('--model', '');
 const ctx = Number(arg('--contextsize', 16384));
 const port = Number(arg('--port', 5001));
 const recordFile = process.env.MOCK_RECORD;
+if (process.env.MOCK_IGNORE_TERM) process.on('SIGTERM', () => {}); // a server that shrugs off a polite stop
 if (/broken/i.test(model)) { console.error('Failed to load model: file is not a valid GGUF'); process.exit(3); }
 console.log(`Loading model ${path.basename(model)} with context ${ctx}`);
 const reply = process.env.MOCK_REPLY || '<think>plan the scene</think>\n\nThe door gave way under her shoulder. Beyond it the corridor ran on into the dark, and somewhere ahead a pump was still turning.';

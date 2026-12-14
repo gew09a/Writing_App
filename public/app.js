@@ -911,6 +911,13 @@ function writingFields(c) {
   ];
 }
 
+// What an unload actually left behind, in words.
+function unloadNote(r, c) {
+  if (r.live && r.live.running) return '';
+  const gpu = (r.gpu || []).map((g) => `${(g.usedMb / 1024).toFixed(1)} of ${(g.totalMb / 1024).toFixed(1)} GB in use on ${g.name}`).join('; ');
+  return `Unloaded. Nothing is answering at ${c.baseUrl} any more.${gpu ? ` Graphics memory now: ${gpu}.` : ''}`;
+}
+
 function renderKobold(tab, c) {
   const k = S.kobold || {};
   const live = k.live || {};
@@ -923,7 +930,7 @@ function renderKobold(tab, c) {
   } else if (k.status === 'failed') {
     status.append(el('strong', { text: 'The model did not load' }), el('span', { class: 'quiet', text: k.error }));
   } else {
-    status.append(el('strong', { text: 'No model loaded' }), el('span', { class: 'quiet', text: 'Pick a model below and load it.' }));
+    status.append(el('strong', { text: 'No model loaded' }), el('span', { class: 'quiet', text: S.koboldNote || 'Pick a model below and load it.' }));
   }
   if ((k.status === 'loading' || k.status === 'failed') && k.log && k.log.length) status.append(el('pre', { text: k.log.join('\n') }));
 
@@ -946,13 +953,33 @@ function renderKobold(tab, c) {
     text: k.status === 'loading' ? 'Loading…' : needsReload ? 'Reload at this context length' : sameModel ? 'Loaded' : live.running ? 'Switch to this model' : 'Load model',
     onclick: async () => {
       try {
+        S.koboldNote = '';
         S.kobold = Object.assign({}, await api('POST', '/api/kobold/load', { model: chosen, contextLength: Number($('koboldCtx').value) || ctxNow, role }), { live: { running: false } });
         S.config = (await api('GET', '/api/state')).config;
       } catch (e) { showBanner(e.message); }
       renderChip(); renderModel(); pollKobold();
     },
   });
-  const stopBtn = el('button', { text: k.status === 'loading' ? 'Cancel' : 'Unload', disabled: !k.managed, onclick: async () => { S.kobold = Object.assign({}, await api('POST', '/api/kobold/stop'), { live: { running: false } }); renderChip(); renderModel(); } });
+  // A server the app did not start can be stopped too, but only on this computer and only when asked.
+  const outside = !!live.running && !k.managed && k.status !== 'loading';
+  const here = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])([:/]|$)/i.test(c.baseUrl || '');
+  const stopBtn = el('button', {
+    text: k.status === 'loading' ? 'Cancel' : outside ? 'Stop it' : 'Unload', disabled: !(k.managed || (outside && here)),
+    title: outside ? (here ? 'Stops the server answering at this address, even though the app did not start it.' : 'This server is on another computer, so it has to be stopped there.') : '',
+    onclick: async () => {
+      if (outside && !confirm(`The app did not start the server at ${c.baseUrl}. Stop it anyway? Anything else using it loses its model.`)) return;
+      try {
+        const r = await api('POST', '/api/kobold/stop', outside ? { outside: true } : undefined);
+        S.kobold = r;
+        S.koboldNote = unloadNote(r, c);
+        if (r.live && r.live.running) showBanner(`A server is still answering at ${c.baseUrl}. The app stopped everything it started, so this one came from somewhere else. "Stop it" in the Model tab stops it.`);
+      } catch (e) {
+        showBanner(e.message);
+        try { S.kobold = await api('GET', '/api/kobold'); } catch (e2) { /* the next poll will show it */ }
+      }
+      renderChip(); renderModel();
+    },
+  });
 
   let ctxHint = 'How much text the model can see at once. Changing it means reloading the model. Bigger uses more memory.';
   if (sameModel && live.maxContext && live.maxContext < ctxNow) ctxHint = `The loaded model has ${fmt(live.maxContext)}. Reload to use ${fmt(ctxNow)}.`;
