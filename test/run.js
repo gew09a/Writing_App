@@ -566,6 +566,128 @@ const cloud = http.createServer((req, res) => {
       assert.ok(/Load a model|isn't running/.test((await generate(pid, { story: 'again' })).error));
     });
 
+    console.log('The editor');
+    const Changes = require('../public/changes.js');
+    const edit = async (id, body) => {
+      const res = await fetch(`${base}/api/projects/${id}/editor`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!res.headers.get('content-type').includes('ndjson')) return { status: res.status, error: (await res.json()).error };
+      const events = (await res.text()).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+      return { status: 200, events, meta: events.find((e) => e.type === 'meta'), text: events.filter((e) => e.type === 'text').map((e) => e.text).join(''), error: (events.find((e) => e.type === 'error') || {}).message };
+    };
+    const applyChange = (id, body) => api('POST', `/api/projects/${id}/lore/apply`, body);
+    const noteText = (rel) => fs.readFileSync(path.join(vaultDir, rel), 'utf8');
+    await test('proposed changes are read out of a reply, even a sloppy one', () => {
+      const r = Changes.parseChanges('Two things:\n\n=== CHANGE ===\nnote: Characters\\Mara\naction: Update\nwhy: fingers\n--- content ---\n---\naliases: [M]\n---\nBody.\n=== END ===\nbetween\n== change ==\n**note:** `Places/Heron.md`\n**action**: add\n-- Content --\n```\n- fact\n```\n== end ==\n=== CHANGE ===\naction: create\n--- content ---\nno note named\n=== END ===\n=== CHANGE ===\nnote: Cut.md\naction: create\n--- content ---\nran out of');
+      assert.deepStrictEqual(r.changes.map((c) => [c.note, c.action, c.incomplete]), [['Characters/Mara.md', 'update', false], ['Places/Heron.md', 'append', false], ['Cut.md', 'create', true]]);
+      assert.strictEqual(r.changes[0].content, '---\naliases: [M]\n---\nBody.');
+      assert.strictEqual(r.changes[1].content, '- fact');
+      assert.deepStrictEqual([r.text, r.unreadable], ['Two things:\n\nbetween', 1]);
+      assert.strictEqual(Changes.parseChanges('Nothing needs changing.').changes.length, 0);
+      assert.strictEqual(Changes.resultOf({ action: 'update', content: 'New body.' }, '---\naliases: [A]\n---\nOld.\n'), '---\naliases: [A]\n---\nNew body.\n', 'front matter survives a rewrite that left it out');
+      assert.strictEqual(Changes.resultOf({ action: 'append', content: '- more' }, 'Old.\n'), 'Old.\n\n- more\n');
+      assert.strictEqual(Changes.diffLines('a\nb\nc\n', 'a\nB\nc\nd\n').map((d) => d.type[0] + d.line).join(' '), 'sa db aB sc ad');
+      assert.ok(/approved it/.test(Changes.forHistory({ prose: 'x', changes: [{ action: 'update', note: 'N.md', status: 'approved' }] })));
+    });
+    await test('the editor has its own model and context length, separate from writing', async () => {
+      const before = (await api('GET', '/api/state')).json.config.connections[0];
+      await api('PUT', '/api/config', { active: 'kobold' });
+      await api('POST', '/api/kobold/load', { model: models[0].path, contextLength: 8192, role: 'editor' });
+      await waitFor(async () => (await api('GET', '/api/kobold')).json.status === 'ready');
+      const k = (await api('GET', '/api/state')).json.config.connections[0];
+      assert.deepStrictEqual([k.editorModel, k.editorContextLength], [models[0].path, 8192]);
+      assert.deepStrictEqual([k.lastModel, k.contextLength], [before.lastModel, before.contextLength], 'the writing model and its context are left as they were');
+    });
+    let editorReply;
+    await test('the editor is sent the notes as written, the story, and the conversation; nothing else', async () => {
+      await api('PUT', `/api/projects/${pid}`, { memory: 'The pump matters.', lorePatch: { 'Lore/Unused Place.md': 'off' } });
+      await api('PUT', '/api/config', { globalInstructions: 'HOUSE-RULE: verbs first.' });
+      const g = await edit(pid, { story: '---\ntitle: x\n---\nMara boarded the tug at dawn.', messages: [{ role: 'user', content: 'ZEBRA-MARKER What do you make of the tug?' }] });
+      assert.strictEqual(g.error, undefined);
+      editorReply = g.text;
+      const sent = JSON.parse(fs.readFileSync(record, 'utf8')).body;
+      assert.deepStrictEqual(sent.messages.map((m) => m.role), ['system', 'user']);
+      const sys = sent.messages[0].content;
+      assert.ok(sys.startsWith("You are the author's editor and continuity keeper") && sys.includes('=== CHANGE ===') && sys.includes('HOUSE-RULE: verbs first.') && sys.includes('The pump matters.'));
+      assert.ok(sys.includes('----- NOTE: Lore/Mara Venn.md -----\n---\naliases: [Mara, "Captain Venn"]\n---\nMara Venn commands the salvage tug [[Heron|the Heron]].'), 'front matter and links are shown untouched');
+      assert.ok(sys.includes('Mara boarded the tug at dawn.') && !sys.includes('title: x'), "the document's own front matter is left out");
+      assert.ok(sys.includes('(document: Drafts/Chapter 1.md)'));
+      assert.ok(g.meta.shown.includes('Lore/Heron.md') && !g.meta.shown.includes('Lore/Unused Place.md') && !g.meta.shown.includes('Drafts/Chapter 1.md') && !g.meta.shown.includes('Style.md'));
+      assert.ok(sys.includes('- Lore/Unused Place.md'), 'a switched-off note is listed by name only');
+      assert.strictEqual(sent.max_tokens, 3000);
+      assert.ok(g.meta.breakdown.used <= 8192);
+      await api('PUT', '/api/config', { globalInstructions: '' });
+    });
+    await test('naming a switched-off note brings it in; earlier turns are passed along', async () => {
+      const g = await edit(pid, { story: 'x', messages: [{ role: 'assistant', content: 'stray opening' }, { role: 'user', content: 'first' }, { role: 'assistant', content: 'second' }, { role: 'user', content: 'Check the Unused Place note.' }] });
+      assert.ok(g.meta.shown.includes('Lore/Unused Place.md'));
+      assert.deepStrictEqual(JSON.parse(fs.readFileSync(record, 'utf8')).body.messages.map((m) => m.role), ['system', 'user', 'assistant', 'user']);
+      assert.strictEqual((await edit(pid, { story: 'x', messages: [] })).status, 400);
+      assert.strictEqual((await edit(pid, { story: 'x', messages: [{ role: 'assistant', content: 'only me' }] })).status, 400);
+    });
+    let proposals;
+    await test("the editor's reply yields the changes it proposed; the vault is untouched until one is approved", async () => {
+      const heronBefore = noteText('Lore/Heron.md');
+      const r = Changes.parseChanges(editorReply);
+      proposals = r.changes;
+      assert.ok(r.text.startsWith("The tug is described two ways. I've come up with 3 changes:") && r.text.endsWith('Tell me which you want.') && !r.text.includes('compare the notes'));
+      assert.deepStrictEqual(proposals.map((c) => [c.note, c.action]), [['Lore/Heron.md', 'append'], ['Lore/Mara Venn.md', 'update'], ['Lore/New Harbor.md', 'create']]);
+      assert.strictEqual(r.unreadable, 1);
+      assert.strictEqual(noteText('Lore/Heron.md'), heronBefore);
+      assert.ok(!fs.existsSync(path.join(vaultDir, 'Lore/New Harbor.md')));
+    });
+    await test('approving: add to a note, rewrite one (front matter kept), create one; each backed up first', async () => {
+      const backups = () => { try { return fs.readdirSync(path.join(dataDir, 'backups', pid)); } catch (e) { return []; } };
+      const heron = (await api('GET', `/api/projects/${pid}/doc?path=${encodeURIComponent('Lore/Heron.md')}`)).json;
+      let r = await applyChange(pid, { path: proposals[0].note, action: 'append', content: proposals[0].content, baseMtimeMs: heron.mtimeMs });
+      assert.strictEqual(r.status, 200, JSON.stringify(r.json));
+      assert.ok(noteText('Lore/Heron.md').endsWith('cracked keel.\n\n- The bilge pump failed at Kessa Deep.\n') && noteText('Lore/Heron.md').startsWith('---\naliases:'));
+      assert.ok(backups().some((f) => f.startsWith('Heron.')), 'the note as it was is in backups');
+      r = await applyChange(pid, { path: proposals[1].note, action: 'update', content: proposals[1].content });
+      assert.strictEqual(r.status, 200);
+      assert.strictEqual(noteText('Lore/Mara Venn.md'), '---\naliases: [Mara, "Captain Venn"]\n---\nMara Venn captains the salvage tug [[Heron|the Heron]]. She lost two fingers at Kessa Deep.\n');
+      r = await applyChange(pid, { path: proposals[2].note, action: 'create', content: proposals[2].content });
+      assert.ok(r.status === 200 && r.json.created && noteText('Lore/New Harbor.md') === 'New Harbor is where the Heron refits.\n');
+      const notes = (await api('GET', `/api/projects/${pid}/notes?fresh=1`)).json.notes;
+      assert.ok(notes.some((n) => n.rel === 'Lore/New Harbor.md') && notes.find((n) => n.title === 'Mara Venn').keys.includes('Captain Venn'));
+      assert.ok((await api('POST', `/api/projects/${pid}/preview`, { story: 'They reached New Harbor.' })).json.lore.included.some((i) => i.title === 'New Harbor'), 'the new note works as lore straight away');
+    });
+    await test('changes that must not go through are refused with a reason', async () => {
+      const heron = noteText('Lore/Heron.md');
+      const cases = [
+        [{ path: 'Lore/New Harbor.md', action: 'create', content: 'again' }, 409, /already exists/],
+        [{ path: 'Lore/No Such Note.md', action: 'update', content: 'x' }, 404, /no note at/],
+        [{ path: 'Lore/Heron.md', action: 'update', content: 'x', baseMtimeMs: 12345 }, 409, /changed after you opened/],
+        [{ path: 'Drafts/Chapter 1.md', action: 'update', content: 'rewritten story' }, 400, /only change lore notes/],
+        [{ path: 'Style.md', action: 'append', content: 'x' }, 400, /only change lore notes/],
+        [{ path: '../outside.md', action: 'create', content: 'x' }, 400, /outside the vault/],
+        [{ path: 'Lore/thing.txt', action: 'create', content: 'x' }, 400, /Only \.md/],
+        [{ path: 'Lore/Heron.md', action: 'delete', content: 'x' }, 400, /Unknown kind/],
+        [{ path: 'Lore/Heron.md', action: 'update', content: '   ' }, 400, /no text/],
+        [{ path: 'Lore/what?.md', action: 'create', content: 'x' }, 400, /can't contain/],
+      ];
+      for (const [body, status, message] of cases) {
+        const r = await applyChange(pid, body);
+        assert.ok(r.status === status && message.test(r.json.error), `${JSON.stringify(body)} -> ${r.status} ${r.json.error}`);
+      }
+      assert.strictEqual(noteText('Lore/Heron.md'), heron);
+      assert.ok(!fs.existsSync(path.join(tmp, 'outside.md')) && noteText('Drafts/Chapter 1.md') !== 'rewritten story\n');
+    });
+    await test('the conversation is not stored anywhere', async () => {
+      const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+      const holders = walk(dataDir).filter((f) => fs.readFileSync(f).includes('ZEBRA-MARKER'));
+      assert.deepStrictEqual(holders, []);
+      assert.ok(!JSON.stringify((await api('GET', '/api/state')).json).includes('ZEBRA-MARKER'));
+    });
+    await test('too little context for the editor is explained; no model loaded is too', async () => {
+      await api('PUT', '/api/connections/kobold', { editorContextLength: 1024 });
+      const g = await edit(pid, { story: 'x', messages: [{ role: 'user', content: 'hello' }] });
+      assert.ok(g.status === 400 && /needs more room/.test(g.error), JSON.stringify(g));
+      await api('PUT', '/api/connections/kobold', { editorContextLength: 8192 });
+      await api('POST', '/api/kobold/stop');
+      const g2 = await edit(pid, { story: 'x', messages: [{ role: 'user', content: 'hello' }] });
+      assert.ok(g2.status === 409 && /Load the editor's model/.test(g2.error));
+    });
+
     console.log('Sample project (no model)');
     const bundled = path.join(__dirname, '..', 'samples', 'vault', 'Drafts', 'Chapter 1.md');
     const bundledBefore = fs.readFileSync(bundled, 'utf8');
@@ -619,6 +741,21 @@ const cloud = http.createServer((req, res) => {
       assert.ok(g.meta.truncated && /with the earliest text left out/.test(g.text));
       assert.ok(g.meta.breakdown.used <= 2000);
       await api('PUT', '/api/connections/sample', { contextLength: 8192 });
+    });
+    await test('the sample editor proposes real changes that can be approved, with no model', async () => {
+      const g = await edit(sp, { story: 'Mara waited at the hatch.', messages: [{ role: 'user', content: 'Bring the lore up to date.' }] });
+      assert.ok(g.text.startsWith('[Sample editor. No model is running.'), JSON.stringify(g.text.slice(0, 60)));
+      const r = Changes.parseChanges(g.text);
+      assert.deepStrictEqual(r.changes.map((c) => c.action), ['append', 'update', 'create']);
+      assert.ok(/I've come up with 3 changes:/.test(r.text) && r.unreadable === 0);
+      const sv = path.join(dataDir, 'sample-vault');
+      for (const c of r.changes) {
+        const res = await applyChange(sp, { path: c.note, action: c.action, content: c.content });
+        assert.strictEqual(res.status, 200, `${c.note}: ${JSON.stringify(res.json)}`);
+      }
+      assert.ok(fs.readFileSync(path.join(sv, r.changes[0].note), 'utf8').includes('(Added by the sample editor)'));
+      assert.ok(fs.readFileSync(path.join(sv, r.changes[1].note), 'utf8').includes('Sample edit: this closing line'));
+      assert.ok(fs.existsSync(path.join(sv, 'Sample notes', 'Proposed by the sample editor.md')));
     });
     await test('writing in the sample never touches the bundled originals; removing it resets', async () => {
       const rel = 'Drafts/Chapter 1.md';

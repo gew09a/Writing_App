@@ -49,7 +49,13 @@ inside the app's `data` folder and switches the model picker to **Sample (no mod
    instructions. Press Continue: the report now gives their size. **Show what
    gets sent** shows them at the very top, before the Style Guide note, in
    this project and any other.
-10. **Color scheme.** The picker in the top bar has System, Light, Dark,
+10. **Editor.** Switch to Editor (top left) and send any message. The sample
+    editor proposes three changes: adding a line to one note, rewriting
+    another, and creating a new one. For each, a window shows the before and
+    after. Approve one, use "Edit before approving" on another, turn one down.
+    Check the notes in `data/sample-vault` afterwards: only what you approved
+    changed. Press Clear, or close and reopen the app: the conversation is gone.
+11. **Color scheme.** The picker in the top bar has System, Light, Dark,
    Claude and Claude dark.
 
 Removing the sample project (Project tab) and opening it again gives you a

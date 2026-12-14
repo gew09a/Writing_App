@@ -11,6 +11,10 @@
 <div id="app">
   <div class="work">
     <header class="bar">
+      <div class="seg modes" id="modeSwitch" role="group" aria-label="Mode">
+        <button type="button" data-mode="write" aria-pressed="true" title="Write the story with the model">Write</button>
+        <button type="button" data-mode="editor" aria-pressed="false" title="Talk the story over and keep the lore up to date">Editor</button>
+      </div>
       <select id="projectSelect" aria-label="Project"></select>
       <button id="docButton" class="doc-button" title="Open another document">No document open</button>
       <span id="saveState" class="quiet"></span>
@@ -28,7 +32,19 @@
       <textarea id="editor" hidden placeholder="Start writing, or give a direction below and press Continue."></textarea>
       <div id="empty" class="empty" hidden></div>
     </section>
+    <section class="editor-room" id="editorRoom" hidden>
+      <div class="swap" id="editorSwap" hidden></div>
+      <div class="chat-log" id="chatLog"></div>
+      <div class="chat-send">
+        <textarea id="chatInput" rows="2" placeholder="Ask your editor something, or tell it what to bring up to date. Enter sends; Shift+Enter makes a new line."></textarea>
+        <div class="chat-buttons">
+          <button id="chatSend" class="primary" type="button">Send</button>
+          <button id="chatClear" type="button" title="Forget this conversation">Clear</button>
+        </div>
+      </div>
+    </section>
     <footer class="composer">
+      <div class="swap" id="writeSwap" hidden></div>
       <div class="meter" id="meter">
         <div class="meter-bar" id="meterBar" role="img" aria-label="How the context is being used"></div>
         <div class="meter-legend" id="meterLegend"></div>
@@ -88,6 +104,27 @@
   </form>
 </dialog>
 
+<dialog id="reviewDialog">
+  <div class="dialog-body wide review">
+    <h2 id="reviewTitle"></h2>
+    <p class="review-what" id="reviewWhat"></p>
+    <p class="review-why" id="reviewWhy"></p>
+    <p class="quiet" id="reviewState"></p>
+    <div class="review-bar"><span class="quiet" id="reviewCount"></span><span class="spacer"></span><button type="button" id="reviewEditBtn" class="link">Edit before approving</button></div>
+    <div class="diff" id="reviewDiff"></div>
+    <p class="quiet" id="reviewEditHint" hidden></p>
+    <textarea id="reviewEdit" hidden></textarea>
+    <p id="reviewError" class="error" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" id="reviewAll" class="link"></button>
+      <span class="spacer"></span>
+      <button type="button" id="reviewLater">Decide later</button>
+      <button type="button" id="reviewSkip">Turn down</button>
+      <button type="button" id="reviewApprove" class="primary">Approve</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="promptDialog">
   <form method="dialog" class="dialog-body wide">
     <h2>What gets sent to the model</h2>
@@ -96,6 +133,7 @@
     <div class="dialog-actions"><button value="cancel">Close</button></div>
   </form>
 </dialog>
+<script src="changes.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

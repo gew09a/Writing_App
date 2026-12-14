@@ -17,6 +17,10 @@ const S = {
   generating: null,
   lastGen: null,
   tab: 'lore',
+  mode: 'write',        // 'write' or 'editor'
+  chat: [],             // the conversation with the editor; never saved anywhere
+  chatBusy: null,
+  koboldChoice: { writer: '', editor: '' },
   loreFilter: '',
 };
 
@@ -141,6 +145,7 @@ $('panelBtn').addEventListener('click', () => $('app').classList.toggle('no-pane
 // ---------------------------------------------------------------- project + document
 
 async function loadProject() {
+  S.chat = []; // the editor's conversation belongs to the project it was about
   S.doc = { path: '', mtimeMs: null, dirty: false, saving: false, conflict: false };
   S.lastGen = null;
   S.preview = null;
@@ -156,6 +161,7 @@ async function loadProject() {
   else showEmpty();
   renderTab();
   renderMeter();
+  renderChat();
 }
 
 async function refreshNotes(fresh) {
@@ -442,7 +448,7 @@ function renderMeter() {
 function updateButtons() {
   const has = !!S.doc.path && !!S.project;
   const go = $('goBtn');
-  go.disabled = !has;
+  go.disabled = !has || (!S.generating && !!swapNeeded());
   go.textContent = S.generating ? 'Stop' : 'Continue';
   go.classList.toggle('stop', !!S.generating);
   $('docButton').disabled = !S.project || !!S.generating;
@@ -727,6 +733,9 @@ function koboldSummary() {
 }
 
 function renderChip() {
+  renderSwap();
+  updateButtons();
+  renderChatControls();
   const c = activeConn();
   const chip = $('modelChip');
   let s;
@@ -860,8 +869,9 @@ function renderModel() {
       el('div', { class: 'status' }, el('strong', { text: 'Sample text, no model' }),
         el('span', { class: 'quiet', text: 'Continue writes placeholder text that begins with a report of what the request carried: which lore notes, how much story, the memory, author\'s note and direction. Use it to check everything except the model itself, then switch to KoboldCpp or a hosted service in the picker above.' })),
       field('Context length', numberInput(c.contextLength, { min: 1000, max: 2000000, step: 1000 }, (v) => saveConn(c.id, { contextLength: v })), 'Set this low (say 2000) to watch a long story being trimmed.'),
-      field('Reply length', numberInput(c.maxOutput, { min: 16, max: 32000, step: 50 }, (v) => saveConn(c.id, { maxOutput: v })), 'Set this low (say 40) to see a passage being cut and tidied to whole sentences.'),
-      wholeSentences(c),
+      ...(roleNow() === 'editor'
+        ? [el('p', { class: 'quiet', text: 'In Editor mode the sample editor proposes three harmless lore changes, so the approve and skip steps can be tried.' })]
+        : [field('Reply length', numberInput(c.maxOutput, { min: 16, max: 32000, step: 50 }, (v) => saveConn(c.id, { maxOutput: v })), 'Set this low (say 40) to see a passage being cut and tidied to whole sentences.'), wholeSentences(c)]),
     );
   } else renderCloud(tab, c);
 }
@@ -872,7 +882,15 @@ function wholeSentences(c) {
     el('span', {}, 'End each passage on a complete sentence', el('small', { text: 'If the reply length runs out part-way through a sentence, the dangling fragment is dropped.' })));
 }
 
+function editorFields(c) {
+  return [
+    el('h3', { text: 'Editor' }),
+    field('Reply length', numberInput(c.editorMaxOutput || 3000, { min: 200, max: 64000, step: 500 }, (v) => saveConn(c.id, { editorMaxOutput: v })), 'Tokens per answer, including any thinking the model does first. Reasoning models need a lot; raise this if answers come back empty or cut off.'),
+  ];
+}
+
 function writingFields(c) {
+  if (roleNow() === 'editor') return editorFields(c);
   return [
     el('h3', { text: 'Writing' }),
     el('div', { class: 'pair' },
@@ -900,21 +918,24 @@ function renderKobold(tab, c) {
 
   const models = S.koboldModels;
   if (models === null) { loadKoboldModels().then(() => { if (S.tab === 'model' && activeConn().type === 'kobold') renderModel(); }); }
-  const chosen = S.koboldChoice || c.lastModel || '';
-  const select = el('select', { id: 'koboldModel', onchange: (e) => { S.koboldChoice = e.target.value; renderModel(); } },
+  const role = roleNow();
+  const ctxKey = role === 'editor' ? 'editorContextLength' : 'contextLength';
+  const ctxNow = c[ctxKey] || c.contextLength;
+  const chosen = S.koboldChoice[role] || (role === 'editor' ? c.editorModel : c.lastModel) || '';
+  const select = el('select', { id: 'koboldModel', onchange: (e) => { S.koboldChoice[role] = e.target.value; renderModel(); } },
     el('option', { value: '', text: models === null ? 'Looking for models…' : models.length ? 'Choose a model' : 'No .gguf files found' }),
     ...(models || []).map((m) => el('option', { value: m.path, text: m.name.replace(/\.gguf$/i, '') + gb(m.sizeBytes), selected: m.path === chosen })));
   const ctxList = el('datalist', { id: 'ctxSizes' }, [4096, 8192, 12288, 16384, 24576, 32768, 65536, 131072].map((v) => el('option', { value: v })));
-  const ctxInput = numberInput(c.contextLength, { id: 'koboldCtx', min: 1024, max: 524288, step: 1024, list: 'ctxSizes' }, (v) => saveConn('kobold', { contextLength: v }).then(renderModel));
+  const ctxInput = numberInput(ctxNow, { id: 'koboldCtx', min: 1024, max: 524288, step: 1024, list: 'ctxSizes' }, (v) => saveConn('kobold', { [ctxKey]: v }).then(renderModel));
 
   const sameModel = live.running && k.managed && chosen && chosen === k.model;
-  const needsReload = sameModel && live.maxContext && live.maxContext !== c.contextLength;
+  const needsReload = sameModel && live.maxContext && live.maxContext !== ctxNow;
   const loadBtn = el('button', {
     class: 'primary', disabled: !chosen || k.status === 'loading' || (sameModel && !needsReload),
     text: k.status === 'loading' ? 'Loading…' : needsReload ? 'Reload at this context length' : sameModel ? 'Loaded' : live.running ? 'Switch to this model' : 'Load model',
     onclick: async () => {
       try {
-        S.kobold = Object.assign({}, await api('POST', '/api/kobold/load', { model: chosen, contextLength: Number($('koboldCtx').value) || c.contextLength }), { live: { running: false } });
+        S.kobold = Object.assign({}, await api('POST', '/api/kobold/load', { model: chosen, contextLength: Number($('koboldCtx').value) || ctxNow, role }), { live: { running: false } });
         S.config = (await api('GET', '/api/state')).config;
       } catch (e) { showBanner(e.message); }
       renderChip(); renderModel(); pollKobold();
@@ -923,7 +944,7 @@ function renderKobold(tab, c) {
   const stopBtn = el('button', { text: k.status === 'loading' ? 'Cancel' : 'Unload', disabled: !k.managed, onclick: async () => { S.kobold = Object.assign({}, await api('POST', '/api/kobold/stop'), { live: { running: false } }); renderChip(); renderModel(); } });
 
   let ctxHint = 'How much text the model can see at once. Changing it means reloading the model. Bigger uses more memory.';
-  if (live.running && live.maxContext && live.maxContext < c.contextLength) ctxHint = `The loaded model has ${fmt(live.maxContext)}. Reload to use ${fmt(c.contextLength)}.`;
+  if (sameModel && live.maxContext && live.maxContext < ctxNow) ctxHint = `The loaded model has ${fmt(live.maxContext)}. Reload to use ${fmt(ctxNow)}.`;
 
   const setup = el('details', { open: !c.exePath || !c.modelsDir },
     el('summary', { text: 'Setup' }),
@@ -933,12 +954,26 @@ function renderKobold(tab, c) {
     field('Address', el('input', { type: 'text', value: c.baseUrl, onchange: (e) => saveConn('kobold', { baseUrl: e.target.value }) }), 'Where KoboldCpp listens. The default is right unless you changed its port.'),
   );
 
+  const actions = el('div', { class: 'actions' }, loadBtn, stopBtn, el('button', { text: 'Rescan folder', onclick: () => { S.koboldModels = null; renderModel(); } }));
+  if (role === 'editor') {
+    tab.replaceChildren(
+      el('p', { class: 'quiet role-note', text: 'These settings are for the Editor. It can use a different model from writing (a reasoning model, say); only one is loaded at a time, and switching between Write and Editor offers to swap them.' }),
+      status,
+      field("Editor's model", select, chosen ? null : 'Leave this unset to let the editor use whichever model is loaded.'),
+      ctxList,
+      field('Context length', ctxInput, ctxHint),
+      actions,
+      ...editorFields(c),
+      setup,
+    );
+    return;
+  }
   tab.replaceChildren(
     status,
     field('Model', select),
     ctxList,
     field('Context length', ctxInput, ctxHint),
-    el('div', { class: 'actions' }, loadBtn, stopBtn, el('button', { text: 'Rescan folder', onclick: () => { S.koboldModels = null; renderModel(); } })),
+    actions,
     ...writingFields(c),
     el('div', { class: 'pair' },
       field('Min-P', numberInput(c.minP, { min: 0, max: 1, step: 0.01 }, (v) => saveConn('kobold', { minP: v })), 'Cuts unlikely words. 0 turns it off.'),
@@ -1047,5 +1082,339 @@ async function showPrompt() {
     $('promptDialog').showModal();
   } catch (e) { showBanner(e.message); }
 }
+
+// ---------------------------------------------------------------- modes and the model each one uses
+
+function roleNow() { return S.mode === 'editor' ? 'editor' : 'writer'; }
+function shortModel(p) { return String(p || '').split(/[\\/]/).pop().replace(/\.gguf$/i, ''); }
+
+// Writing and the editor can each have their own KoboldCpp model. Only one fits
+// in memory at a time, so entering a mode whose model isn't the loaded one asks for a swap.
+function swapNeeded() {
+  if (!S.config) return null;
+  const c = activeConn();
+  if (c.type !== 'kobold') return null;
+  const want = roleNow() === 'editor' ? c.editorModel : c.lastModel;
+  if (!want) return null;
+  const k = S.kobold || {};
+  const live = k.live || {};
+  if (k.status === 'loading') return { loading: true, name: shortModel(k.model) };
+  if (live.running && !k.managed) return null; // started outside the app: nothing to swap
+  if (live.running && k.model === want) return null;
+  return { want, loaded: live.running ? k.model : '' };
+}
+
+async function loadRoleModel() {
+  const c = conn('kobold');
+  const role = roleNow();
+  try {
+    S.kobold = Object.assign({}, await api('POST', '/api/kobold/load', { model: role === 'editor' ? c.editorModel : c.lastModel, contextLength: role === 'editor' ? c.editorContextLength : c.contextLength, role }), { live: { running: false } });
+    hideBanner();
+  } catch (e) { showBanner(e.message, [el('button', { class: 'link', text: 'Open Model tab', onclick: () => selectTab('model') })]); }
+  renderChip();
+  if (S.tab === 'model') renderModel();
+  pollKobold();
+}
+
+function renderSwap() {
+  const need = swapNeeded();
+  for (const [id, mode] of [['writeSwap', 'write'], ['editorSwap', 'editor']]) {
+    const box = $(id);
+    if (!box) continue;
+    if (!need || S.mode !== mode) { box.hidden = true; continue; }
+    const mine = mode === 'editor' ? 'The editor' : 'Writing';
+    const other = mode === 'editor' ? 'writing' : 'the editor';
+    let text;
+    let button = null;
+    if (need.loading) text = `Loading ${need.name}…`;
+    else if (need.loaded) {
+      text = `${mine} uses ${shortModel(need.want)}. ${shortModel(need.loaded)} is loaded for ${other}, and only one fits at a time.`;
+      button = el('button', { class: 'primary', text: `Unload it and load ${shortModel(need.want)}`, onclick: loadRoleModel });
+    } else {
+      text = `No model is loaded. ${mine} uses ${shortModel(need.want)}.`;
+      button = el('button', { class: 'primary', text: `Load ${shortModel(need.want)}`, onclick: loadRoleModel });
+    }
+    box.replaceChildren(el('span', { text }), button);
+    box.hidden = false;
+  }
+}
+
+function setMode(mode) {
+  if (S.generating || S.chatBusy) return;
+  S.mode = mode;
+  for (const b of document.querySelectorAll('#modeSwitch button')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+  const editing = mode === 'editor';
+  document.querySelector('.desk').hidden = editing;
+  document.querySelector('.composer').hidden = editing;
+  $('editorRoom').hidden = !editing;
+  renderSwap();
+  updateButtons();
+  renderChat();
+  if (S.tab === 'model') renderModel();
+  if (editing) $('chatInput').focus();
+}
+for (const b of document.querySelectorAll('#modeSwitch button')) b.addEventListener('click', () => setMode(b.dataset.mode));
+
+// ---------------------------------------------------------------- the editor's conversation
+
+function renderChatControls() {
+  if (!$('chatSend')) return;
+  const busy = !!S.chatBusy;
+  const blocked = !S.project || !!swapNeeded();
+  $('chatSend').textContent = busy ? 'Stop' : 'Send';
+  $('chatSend').classList.toggle('stop', busy);
+  $('chatSend').disabled = !busy && blocked;
+  $('chatInput').disabled = !S.project;
+  $('chatClear').disabled = busy || !S.chat.length;
+  for (const b of document.querySelectorAll('#modeSwitch button')) b.disabled = busy || !!S.generating;
+}
+
+function changeCard(mi, ci) {
+  const c = S.chat[mi].changes[ci];
+  const verb = { update: 'Rewrite', append: 'Add to', create: 'New note' }[c.action];
+  const state = { pending: 'Waiting for your decision', approved: 'Approved and saved', skipped: 'Turned down', failed: c.error || 'Could not be saved' }[c.status];
+  return el('button', { class: `change-card ${c.status}`, type: 'button', onclick: () => openReview(mi, ci) },
+    el('b', { text: `${verb}: ${c.note.replace(/\.md$/i, '')}` }),
+    c.why ? el('span', { text: c.why }) : null,
+    el('small', { text: state + (c.incomplete && c.status === 'pending' ? ' (the reply was cut off part-way through this one)' : '') }));
+}
+
+function renderChat() {
+  const log = $('chatLog');
+  if (!log || S.mode !== 'editor') { renderChatControls(); return; }
+  const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 140;
+  if (!S.chat.length) {
+    log.replaceChildren(el('div', { class: 'chat-empty' },
+      el('h1', { text: 'Talk it over with your editor' }),
+      el('p', { text: 'The editor reads the open document and your lore notes. Ask it what it makes of a scene, where the story contradicts the notes, or tell it what has changed and have it bring the lore up to date.' }),
+      el('p', { text: 'It can only propose changes to lore notes. Each one is shown to you first, and nothing is written until you approve it.' }),
+      el('p', { class: 'quiet', text: 'This conversation is not saved anywhere. It is gone when you clear it or close the app.' })));
+  } else {
+    log.replaceChildren(...S.chat.map((m, mi) => {
+      if (m.role === 'user') return el('div', { class: 'msg you' }, el('div', { class: 'who', text: 'You' }), el('div', { class: 'body', text: m.text }));
+      const pending = (m.changes || []).filter((c) => c.status === 'pending').length;
+      return el('div', { class: 'msg editor' },
+        el('div', { class: 'who', text: 'Editor' }),
+        el('div', { class: 'body', text: m.prose || (m.streaming ? 'Thinking…' : '') }),
+        m.note ? el('div', { class: 'quiet', text: m.note }) : null,
+        m.error ? el('div', { class: 'error', text: m.error }) : null,
+        (m.changes || []).length ? el('div', { class: 'changes' },
+          ...m.changes.map((c, ci) => changeCard(mi, ci)),
+          !m.streaming && pending ? el('button', { class: 'primary', text: pending === 1 ? 'Review the change' : `Review ${pending} changes`, onclick: () => openReview(mi, m.changes.findIndex((c) => c.status === 'pending')) }) : null) : null);
+    }));
+  }
+  if (stick) log.scrollTop = log.scrollHeight;
+  renderChatControls();
+}
+
+function refreshMessage(m) {
+  const parsed = Changes.parseChanges(m.raw);
+  m.prose = parsed.text;
+  // Keep decisions already made when the same reply is parsed again while it streams in.
+  m.changes = parsed.changes.map((c, i) => Object.assign(c, { status: (m.changes && m.changes[i] && m.changes[i].status) || 'pending' }));
+  m.unreadable = parsed.unreadable;
+}
+
+async function sendChat() {
+  if (S.chatBusy) { S.chatBusy.abort(); return; }
+  const text = $('chatInput').value.trim();
+  if (!text || !S.project || swapNeeded()) return;
+  hideBanner();
+  await saveNow();
+  S.chat.push({ role: 'user', text });
+  const reply = { role: 'assistant', raw: '', prose: '', changes: [], streaming: true };
+  S.chat.push(reply);
+  $('chatInput').value = '';
+  const ac = new AbortController();
+  S.chatBusy = ac;
+  renderChat();
+  $('chatLog').scrollTop = $('chatLog').scrollHeight;
+  const messages = S.chat.slice(0, -1).map((m) => ({ role: m.role, content: m.role === 'user' ? m.text : Changes.forHistory(m) })).filter((m) => m.content);
+  let last = 0;
+  try {
+    const res = await fetch(`/api/projects/${S.project.id}/editor`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ac.signal, body: JSON.stringify({ messages, story: editorStory() }) });
+    if (!(res.headers.get('content-type') || '').includes('ndjson')) {
+      let msg = `Request failed (${res.status})`;
+      try { msg = (await res.json()).error || msg; } catch (e) { /* keep default */ }
+      throw new Error(msg);
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        if (!line) continue;
+        const ev = JSON.parse(line);
+        if (ev.type === 'meta') reply.note = `Read ${ev.shown.length} lore ${ev.shown.length === 1 ? 'note' : 'notes'}${ev.listed ? ` (${ev.listed} more ${ev.listed === 1 ? 'is' : 'are'} listed by name only)` : ''} and ${fmt(ev.breakdown.story)} tokens of the story${ev.truncated ? ', with the earliest part left out' : ''}.`;
+        else if (ev.type === 'text') reply.raw += ev.text;
+        else if (ev.type === 'done' && ev.reason === 'length') reply.error = "The answer ran out of length before it finished. Raise the editor's reply length on the Model tab if this keeps happening.";
+        else if (ev.type === 'error') throw new Error(ev.message);
+      }
+      if (Date.now() - last > 150) { last = Date.now(); refreshMessage(reply); renderChat(); }
+    }
+  } catch (e) {
+    if (!ac.signal.aborted) reply.error = e.message;
+  }
+  reply.streaming = false;
+  refreshMessage(reply);
+  if (reply.unreadable) reply.error = `${reply.error ? `${reply.error} ` : ''}${reply.unreadable === 1 ? 'One proposed change' : `${reply.unreadable} proposed changes`} could not be read (the editor did not follow the format). Ask it to propose again.`;
+  if (!reply.raw && !reply.error) S.chat.pop();
+  S.chatBusy = null;
+  renderChat();
+  const first = reply.changes.findIndex((c) => c.status === 'pending');
+  if (first >= 0 && S.chat.includes(reply)) openReview(S.chat.indexOf(reply), first);
+  else $('chatInput').focus();
+}
+
+// The editor reads the document as it stands in the app, most recent part first if it is too long.
+function editorStory() {
+  const c = activeConn();
+  const limit = Math.max(40000, (c.type === 'kobold' ? (c.editorContextLength || c.contextLength) : c.contextLength || 16384) * 6);
+  return editor.value.length > limit ? editor.value.slice(-limit) : editor.value;
+}
+
+$('chatSend').addEventListener('click', sendChat);
+$('chatInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !S.chatBusy) { e.preventDefault(); sendChat(); } });
+$('chatClear').addEventListener('click', () => { if (!S.chatBusy) { S.chat = []; renderChat(); } });
+
+// ---------------------------------------------------------------- approving the editor's proposed changes
+
+const R = { mi: -1, ci: -1, before: '', mtimeMs: null, editing: false, missing: false };
+
+function reviewChange() { return S.chat[R.mi] && S.chat[R.mi].changes[R.ci]; }
+
+function renderDiff(before, after) {
+  const rows = Changes.diffLines(before, after);
+  const box = $('reviewDiff');
+  const out = [];
+  // Show changed lines with a little of what surrounds them; fold long unchanged stretches.
+  const keep = new Uint8Array(rows.length);
+  rows.forEach((r, i) => { if (r.type !== 'same') for (let j = Math.max(0, i - 3); j <= Math.min(rows.length - 1, i + 3); j++) keep[j] = 1; });
+  let skipped = 0;
+  rows.forEach((r, i) => {
+    if (!keep[i]) { skipped++; return; }
+    if (skipped) { out.push(el('div', { class: 'fold', text: `${skipped} unchanged ${skipped === 1 ? 'line' : 'lines'}` })); skipped = 0; }
+    out.push(el('div', { class: r.type }, el('i', { text: r.type === 'add' ? '+' : r.type === 'del' ? '−' : '' }), el('span', { text: r.line || ' ' })));
+  });
+  if (skipped) out.push(el('div', { class: 'fold', text: `${skipped} unchanged ${skipped === 1 ? 'line' : 'lines'}` }));
+  if (!rows.some((r) => r.type !== 'same')) out.push(el('div', { class: 'fold', text: 'This would leave the note exactly as it is.' }));
+  box.replaceChildren(...out);
+  const added = rows.filter((r) => r.type === 'add').length;
+  const removed = rows.filter((r) => r.type === 'del').length;
+  $('reviewCount').textContent = `${added} ${added === 1 ? 'line' : 'lines'} added, ${removed} removed`;
+}
+
+function renderReview() {
+  const c = reviewChange();
+  if (!c) return;
+  const all = S.chat[R.mi].changes;
+  const verb = { update: 'Rewrite the note', append: 'Add to the note', create: 'Create a new note' }[c.action];
+  $('reviewTitle').textContent = `Change ${R.ci + 1} of ${all.length}`;
+  $('reviewWhat').textContent = `${verb}: ${c.note}`;
+  $('reviewWhy').textContent = c.why || '';
+  $('reviewWhy').hidden = !c.why;
+  const decided = c.status === 'approved' || c.status === 'skipped';
+  $('reviewState').textContent = c.status === 'approved' ? 'You approved this one. It has been saved to the vault.' : c.status === 'skipped' ? 'You turned this one down. You can still approve it.' : c.incomplete ? 'The reply was cut off part-way through this change, so its text may be incomplete. Check it before approving.' : '';
+  $('reviewState').hidden = !$('reviewState').textContent;
+  $('reviewEdit').hidden = !R.editing;
+  $('reviewDiff').hidden = R.editing;
+  $('reviewEditBtn').textContent = R.editing ? 'Show the comparison' : 'Edit before approving';
+  $('reviewEditHint').hidden = !R.editing;
+  $('reviewEditHint').textContent = c.action === 'append' ? 'This is the text that will be added to the end of the note.' : 'This is the complete text the note will have.';
+  if (!R.editing) renderDiff(R.before, Changes.resultOf(c, R.before));
+  $('reviewApprove').disabled = c.status === 'approved' || R.missing;
+  $('reviewEditBtn').disabled = c.status === 'approved';
+  $('reviewSkip').disabled = decided;
+  const left = all.filter((x) => x.status === 'pending').length;
+  $('reviewAll').hidden = left < 2;
+  $('reviewAll').textContent = `Approve all ${left} remaining`;
+}
+
+async function openReview(mi, ci) {
+  if (ci < 0) return;
+  Object.assign(R, { mi, ci, before: '', mtimeMs: null, editing: false, missing: false });
+  const c = reviewChange();
+  $('reviewError').hidden = true;
+  $('reviewEdit').value = c.content;
+  if (c.action !== 'create') {
+    try {
+      const cur = await api('GET', `/api/projects/${S.project.id}/doc?path=${encodeURIComponent(c.note)}`);
+      R.before = cur.content;
+      R.mtimeMs = cur.mtimeMs;
+    } catch (e) {
+      R.missing = c.status !== 'approved';
+      if (R.missing) { $('reviewError').textContent = e.status === 404 ? `There is no note at ${c.note}, so this can't be applied. If the editor meant a new note, ask it to propose creating one.` : e.message; $('reviewError').hidden = false; }
+    }
+  }
+  renderReview();
+  if (!$('reviewDialog').open) $('reviewDialog').showModal();
+}
+
+function nextPending() {
+  const all = S.chat[R.mi].changes;
+  let next = all.findIndex((c, i) => i > R.ci && c.status === 'pending');
+  if (next < 0) next = all.findIndex((c) => c.status === 'pending');
+  if (next >= 0) openReview(R.mi, next);
+  else { $('reviewDialog').close(); $('chatInput').focus(); }
+}
+
+async function approveCurrent() {
+  const c = reviewChange();
+  if (R.editing) c.content = $('reviewEdit').value;
+  if (!c.content.trim()) { $('reviewError').textContent = 'There is no text to save.'; $('reviewError').hidden = false; return false; }
+  try {
+    await api('POST', `/api/projects/${S.project.id}/lore/apply`, { path: c.note, action: c.action, content: c.content, baseMtimeMs: R.mtimeMs });
+    c.status = 'approved';
+    c.error = '';
+    return true;
+  } catch (e) {
+    $('reviewError').textContent = e.message;
+    $('reviewError').hidden = false;
+    if (e.data && e.data.changed) await openReviewKeepError(e.message);
+    return false;
+  }
+}
+async function openReviewKeepError(message) {
+  await openReview(R.mi, R.ci);
+  $('reviewError').textContent = `${message} The comparison below now shows the note as it is at this moment.`;
+  $('reviewError').hidden = false;
+}
+
+async function afterDecision() {
+  renderChat();
+  try { await refreshNotes(true); } catch (e) { /* the list refreshes on the next look */ }
+  if (S.tab === 'lore') renderLore();
+  schedulePreview.now();
+}
+
+$('reviewApprove').addEventListener('click', async () => { if (await approveCurrent()) { await afterDecision(); nextPending(); } });
+$('reviewSkip').addEventListener('click', () => { reviewChange().status = 'skipped'; renderChat(); nextPending(); });
+$('reviewEditBtn').addEventListener('click', () => {
+  const c = reviewChange();
+  if (R.editing) c.content = $('reviewEdit').value;
+  R.editing = !R.editing;
+  renderReview();
+  if (R.editing) $('reviewEdit').focus();
+});
+$('reviewAll').addEventListener('click', async () => {
+  const all = S.chat[R.mi].changes;
+  const left = all.filter((c) => c.status === 'pending').length;
+  if (!confirm(`Approve the ${left} remaining changes without looking at each one?`)) return;
+  for (let i = 0; i < all.length; i++) {
+    if (all[i].status !== 'pending') continue;
+    await openReview(R.mi, i);
+    if (R.missing || !(await approveCurrent())) { await afterDecision(); return; } // stop at the first one that can't be saved
+  }
+  await afterDecision();
+  $('reviewDialog').close();
+});
+$('reviewDialog').addEventListener('close', () => { renderChat(); });
+$('reviewLater').addEventListener('click', () => $('reviewDialog').close());
 
 boot().catch((e) => showBanner(`The app couldn't start: ${e.message}`));

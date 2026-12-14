@@ -104,6 +104,52 @@ select { padding-right: 4px; }
 .empty h1 { font: 600 22px/1.25 "Sitka Heading", "Sitka Text", Georgia, serif; margin: 0 0 8px; }
 .empty p { color: var(--muted); margin: 0 0 16px; }
 
+/* Mode switch, and the bar that asks for a model swap */
+.bar .modes button { padding: 5px 12px; font-size: 13.5px; }
+.bar .modes button[aria-pressed="true"] { background: var(--accent-bg); color: var(--accent-fg); font-weight: 600; }
+.swap { display: flex; align-items: center; gap: 12px; border: 1px solid var(--mark); border-radius: 6px; padding: 9px 12px; margin: 0 0 10px; background: var(--page); font-size: 13.5px; }
+.swap span { flex: 1; }
+.swap button { flex: none; }
+
+/* The editor's conversation */
+.editor-room { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 16px 14px; }
+.chat-log { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; background: var(--page); padding: 22px max(22px, calc((100% - 46em) / 2)); }
+.chat-empty { max-width: 34em; margin: 8vh auto 0; }
+.chat-empty h1 { font: 600 22px/1.25 "Sitka Heading", "Sitka Text", Georgia, serif; margin: 0 0 10px; }
+.chat-empty p { margin: 0 0 12px; color: var(--muted); }
+.msg { margin: 0 0 22px; }
+.msg .who { font-size: 12.5px; font-weight: 600; color: var(--muted); margin-bottom: 3px; }
+.msg .body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.55; }
+.msg.you .body { border-left: 3px solid var(--line); padding-left: 12px; }
+.msg .quiet, .msg .error { margin-top: 8px; }
+.changes { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; align-items: flex-start; }
+.change-card { display: block; width: 100%; text-align: left; padding: 9px 12px; border-left: 3px solid var(--mark); background: var(--panel); }
+.change-card b { display: block; font-weight: 600; }
+.change-card span { display: block; margin-top: 2px; }
+.change-card small { display: block; margin-top: 3px; color: var(--muted); font-size: 12.5px; }
+.change-card.approved { border-left-color: var(--pin); }
+.change-card.skipped { border-left-color: var(--line); }
+.change-card.skipped b, .change-card.skipped span { color: var(--muted); }
+.change-card.failed { border-left-color: var(--danger); }
+.changes > .primary { margin-top: 6px; }
+.chat-send { display: flex; gap: 8px; margin-top: 10px; align-items: stretch; }
+.chat-send textarea { flex: 1; resize: none; background: var(--page); border: 1px solid var(--line); border-radius: 6px; padding: 9px 12px; line-height: 1.45; }
+.chat-buttons { display: flex; flex-direction: column; gap: 6px; }
+.chat-buttons .primary { min-width: 92px; flex: 1; }
+
+/* Approving a proposed change */
+.review .review-what { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
+.review .review-why { font-family: "Sitka Text", "Charter", Georgia, serif; font-size: 16px; line-height: 1.5; }
+.review-bar { display: flex; align-items: baseline; gap: 12px; }
+.diff { max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--page); font: 13px/1.5 ui-monospace, Consolas, monospace; padding: 6px 0; }
+.diff > div { display: flex; padding: 0 12px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff i { flex: none; width: 26px; text-align: center; font-style: normal; color: var(--muted); user-select: none; }
+.diff .add { background: var(--pin-fill); }
+.diff .del { background: var(--mark-fill); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text) 45%, transparent); }
+.diff .fold { color: var(--muted); padding: 3px 12px 3px 26px; font-family: inherit; font-style: italic; }
+#reviewEdit { width: 100%; min-height: 40vh; resize: vertical; background: var(--page); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; font: 13px/1.5 ui-monospace, Consolas, monospace; }
+.role-note { margin: 0 0 12px; }
+
 /* Context meter and send row */
 .composer { padding: 10px 16px 14px; }
 .meter-bar { display: flex; height: 10px; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; background: var(--page); }
@@ -215,6 +261,8 @@ dialog:has(.wide) { width: min(900px, 92vw); }
 
 @media (max-height: 620px) { #editor { padding-top: 24px; padding-bottom: 72px; } }
 @media (max-width: 860px) {
+  .chat-log { padding: 14px; }
+  .swap { flex-direction: column; align-items: stretch; }
   #app { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 46vh); }
   #app.no-panel { grid-template-rows: minmax(0, 1fr); }
   #panel { border-left: 0; border-top: 1px solid var(--line); }

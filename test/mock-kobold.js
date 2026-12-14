@@ -29,6 +29,14 @@ setTimeout(() => {
       const asked = JSON.stringify(b);
       let text = chat ? reply : ' ' + reply.replace(/<think>.*?<\/think>\s*/s, '');
       if (asked.includes('THINK FOREVER')) text = '<think>I will consider this at great length and never finish';
+      // Acting as the editor: discuss, then propose lore changes in the agreed form (one of them malformed).
+      if (asked.includes('continuity keeper')) {
+        text = ['<think>compare the notes with the story</think>', 'The tug is described two ways. I\'ve come up with 3 changes:', '',
+          '=== CHANGE ===', 'note: Lore/Heron.md', 'action: append', 'why: The story now says the pump failed.', '--- content ---', '- The bilge pump failed at Kessa Deep.', '=== END ===', '',
+          '=== CHANGE ===', 'note: Lore/Mara Venn.md', 'action: update', 'why: She is captain, not commander.', '--- content ---', 'Mara Venn captains the salvage tug [[Heron|the Heron]]. She lost two fingers at Kessa Deep.', '=== END ===', '',
+          '=== CHANGE ===', 'note: Lore/New Harbor', 'action: create', 'why: A place the story introduces.', '--- content ---', 'New Harbor is where the Heron refits.', '=== END ===', '',
+          '=== CHANGE ===', 'action: update', '--- content ---', 'a block with no note named', '=== END ===', '', 'Tell me which you want.'].join('\n');
+      }
       const pieces = text.match(/\S+\s*|\s+/g);
       let i = 0;
       const delay = Number(process.env.MOCK_DELAY || 2);

@@ -11,6 +11,7 @@ const prompt = require('./lib/prompt');
 const backends = require('./lib/backends');
 const kobold = require('./lib/kobold');
 const update = require('./lib/update');
+const editor = require('./lib/editor');
 
 if (Number(process.versions.node.split('.')[0]) < 18) {
   console.error(`Writing App needs Node.js 18 or newer. This is ${process.version}. Install the current LTS from https://nodejs.org`);
@@ -149,11 +150,13 @@ route('PUT', /^\/api\/config$/, async (m, body) => {
 route('PUT', /^\/api\/connections\/([\w-]+)$/, async (m, body) => {
   const conn = store.getConnection(m[1]);
   if (!conn) throw httpError(404, 'Unknown connection.');
-  for (const k of ['baseUrl', 'model', 'exePath', 'modelsDir', 'extraArgs', 'lastModel']) {
-    if (typeof body[k] === 'string' && k in conn) conn[k] = ['exePath', 'modelsDir', 'lastModel'].includes(k) ? kobold.cleanPath(body[k]) : body[k].trim();
+  for (const k of ['baseUrl', 'model', 'exePath', 'modelsDir', 'extraArgs', 'lastModel', 'editorModel']) {
+    if (typeof body[k] === 'string' && k in conn) conn[k] = ['exePath', 'modelsDir', 'lastModel', 'editorModel'].includes(k) ? kobold.cleanPath(body[k]) : body[k].trim();
   }
   if ('contextLength' in body) conn.contextLength = Math.round(num(body.contextLength, 512, 2000000, conn.contextLength));
   if ('maxOutput' in body) conn.maxOutput = Math.round(num(body.maxOutput, 16, 32000, conn.maxOutput));
+  if ('editorMaxOutput' in body) conn.editorMaxOutput = Math.round(num(body.editorMaxOutput, 200, 64000, conn.editorMaxOutput || 3000));
+  if ('editorContextLength' in body && 'editorContextLength' in conn) conn.editorContextLength = Math.round(num(body.editorContextLength, 512, 2000000, conn.editorContextLength));
   if ('temperature' in body) conn.temperature = num(body.temperature, 0, 5, conn.temperature);
   if ('minP' in body && 'minP' in conn) conn.minP = num(body.minP, 0, 1, conn.minP);
   if ('repPen' in body && 'repPen' in conn) conn.repPen = num(body.repPen, 1, 2, conn.repPen);
@@ -185,10 +188,11 @@ route('GET', /^\/api\/kobold$/, async () => {
 
 route('POST', /^\/api\/kobold\/load$/, async (m, body) => {
   const k = store.getConnection('kobold');
-  const ctx = Math.round(num(body.contextLength, 256, 524288, k.contextLength));
+  const ctx = Math.round(num(body.contextLength, 256, 524288, body.role === 'editor' ? k.editorContextLength : k.contextLength));
   await kobold.load(k, body.model, ctx);
-  k.lastModel = kobold.cleanPath(body.model);
-  k.contextLength = ctx;
+  // Writing and editing each remember their own model and context length.
+  if (body.role === 'editor') { k.editorModel = kobold.cleanPath(body.model); k.editorContextLength = ctx; }
+  else { k.lastModel = kobold.cleanPath(body.model); k.contextLength = ctx; }
   store.saveConfig();
   koboldCache.at = 0;
   return kobold.status();
@@ -306,6 +310,65 @@ route('POST', /^\/api\/projects\/(\w+)\/preview$/, async (m, body) => {
     if (e.status === 400) return { error: e.message };
     throw e;
   }
+});
+
+// --- The editor ---------------------------------------------------------------
+
+// One turn of the conversation with the editor. Nothing about the conversation
+// is stored: the page sends the whole of it each time and keeps it only in memory.
+async function handleEditor(req, res, m, body) {
+  const p = getProject(m[1]);
+  const ac = new AbortController();
+  let finished = false;
+  res.on('close', () => { if (!finished) ac.abort(); });
+  const write = (obj) => { if (!res.writableEnded) res.write(JSON.stringify(obj) + '\n'); };
+  let conn = null;
+  try {
+    const cfg = store.loadConfig();
+    conn = store.getConnection(cfg.active) || cfg.connections[0];
+    let ctx = Math.round(num(conn.type === 'kobold' ? conn.editorContextLength : conn.contextLength, 512, 2000000, 16384));
+    if (conn.type === 'kobold') {
+      const info = await koboldInfoCached(conn);
+      if (!info.running) throw httpError(409, kobold.status().status === 'loading' ? 'The model is still loading. Try again once it says Ready.' : `KoboldCpp isn't running at ${conn.baseUrl}. Load the editor's model first.`);
+      if (info.maxContext) ctx = Math.min(ctx, info.maxContext);
+    }
+    const maxOutput = Math.min(Math.round(num(conn.editorMaxOutput, 200, 64000, 3000)), Math.floor(ctx / 2));
+    const built = editor.build({ globalInstructions: cfg.globalInstructions, project: p, notes: notesFor(p, true), story: body.story, messages: body.messages, ctx, maxOutput, sample: conn.type === 'sample' });
+    res.writeHead(200, Object.assign({ 'Content-Type': 'application/x-ndjson; charset=utf-8' }, CLEAN_HEADERS));
+    write({ type: 'meta', breakdown: built.breakdown, shown: built.shown, listed: built.listed.length, truncated: built.truncated });
+    const gen = backends.generate({ conn: Object.assign({}, conn, { maxOutput, temperature: Math.min(conn.temperature, 0.6) }), built, signal: ac.signal });
+    let total = 0;
+    let finish = null;
+    for (;;) {
+      const step = await gen.next();
+      if (step.done) { finish = step.value; break; }
+      total += step.value.length;
+      write({ type: 'text', text: step.value });
+    }
+    if (!total && !ac.signal.aborted) {
+      throw httpError(502, finish === 'length'
+        ? "The model used its whole reply length thinking and wrote no answer. Raise the editor's reply length (Model tab) and ask again."
+        : 'The model returned no text.');
+    }
+    write({ type: 'done', reason: finish || 'stop' });
+  } catch (e) {
+    if (ac.signal.aborted) {
+      if (conn && conn.type === 'kobold') backends.koboldAbort(conn);
+    } else if (!res.headersSent) {
+      finished = true;
+      return send(res, e.status || 500, { error: e.message });
+    } else {
+      write({ type: 'error', message: e.message });
+    }
+  }
+  finished = true;
+  res.end();
+}
+
+// Carries out one change the author approved. This is the only way a lore note is ever written.
+route('POST', /^\/api\/projects\/(\w+)\/lore\/apply$/, async (m, body) => {
+  const p = getProject(m[1]);
+  return editor.apply({ project: p, relPath: body.path, action: body.action, content: body.content, baseMtimeMs: body.baseMtimeMs, backupDir: path.join(store.DATA_DIR, 'backups', p.id) });
 });
 
 // --- Updating and backups -----------------------------------------------------
@@ -458,6 +521,8 @@ const server = http.createServer(async (req, res) => {
     const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readBody(req);
     const gm = /^\/api\/projects\/(\w+)\/generate$/.exec(url.pathname);
     if (gm && req.method === 'POST') return await handleGenerate(req, res, gm, body);
+    const em = /^\/api\/projects\/(\w+)\/editor$/.exec(url.pathname);
+    if (em && req.method === 'POST') return await handleEditor(req, res, em, body);
     for (const r of routes) {
       const m = r.method === req.method && r.pattern.exec(url.pathname);
       if (m) return send(res, 200, await r.handler(m, body, url));
@@ -465,7 +530,7 @@ const server = http.createServer(async (req, res) => {
     send(res, 404, { error: 'Not found.' });
   } catch (e) {
     if (!e.status) console.error(e);
-    if (!res.headersSent) send(res, e.status || 500, Object.assign({ error: e.message || 'Something went wrong.' }, e.mtimeMs ? { conflict: true, mtimeMs: e.mtimeMs } : {}, e.gone ? { gone: true } : {}));
+    if (!res.headersSent) send(res, e.status || 500, Object.assign({ error: e.message || 'Something went wrong.' }, e.mtimeMs ? { conflict: true, mtimeMs: e.mtimeMs } : {}, e.gone ? { gone: true } : {}, e.changed ? { changed: true } : {}));
     else res.end();
   }
 });

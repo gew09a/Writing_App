@@ -119,6 +119,36 @@ Both are on the Memory tab and are saved per project.
 - The **direction** box under the editor is the same idea for one passage
   only; it clears after a successful Continue.
 
+## Editor
+
+The switch at the top left changes between **Write** and **Editor**.
+
+Editor is a conversation with a model acting as your editor and continuity
+keeper. It is sent the open document, your lore notes as they are written
+(front matter and links included), the project's memory and author's note, and
+your global instructions. Ask it about the story, or tell it what has changed
+and have it bring the lore up to date.
+
+- **It can only propose.** When it wants a lore note changed, added to or
+  created, each proposal opens for you with a before-and-after comparison.
+  Approve it, turn it down, edit the text first, or decide later. Nothing is
+  written to the vault until you approve, and the note as it was is copied to
+  `data/backups` first. It cannot change the open document or the writing
+  instructions note.
+- **The conversation is not saved.** It lives in memory only and is gone when
+  you press Clear, switch project, or close the app.
+- **Its own model.** With KoboldCpp, the Model tab shows the editor's settings
+  while you are in Editor: its model (a reasoning model, say), context length
+  and reply length. Writing and the editor each remember their own. Only one
+  model is loaded at a time, so switching mode offers to unload one and load
+  the other. Leave the editor's model unset to use whatever is loaded.
+- Notes switched Off are only named to the editor, not shown, unless you
+  mention one. If the vault is larger than the context, the notes that do not
+  fit are listed by name and you can ask for them.
+
+Reasoning models spend reply length on thinking before they answer. If an
+answer comes back empty or cut off, raise the editor's reply length.
+
 ## Updating
 
 App tab > **Check for updates**, then **Back up, update and restart**. The
