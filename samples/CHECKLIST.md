@@ -55,6 +55,9 @@ inside the app's `data` folder and switches the model picker to **Sample (no mod
     after. Approve one, use "Edit before approving" on another, turn one down.
     Check the notes in `data/sample-vault` afterwards: only what you approved
     changed. Press Clear, or close and reopen the app: the conversation is gone.
+    What stays is `Drafts/Editor brief.md`, the editor's notes to itself. Send
+    a second message in a fresh conversation: the reply says it read its brief
+    first, and the brief now lists both visits. The Brief button shows it.
 11. **Color scheme.** The picker in the top bar has System, Light, Dark,
    Claude and Claude dark.
 

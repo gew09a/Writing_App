@@ -35,13 +35,19 @@ setTimeout(() => {
           '=== CHANGE ===', 'note: Lore/Heron.md', 'action: append', 'why: The story now says the pump failed.', '--- content ---', '- The bilge pump failed at Kessa Deep.', '=== END ===', '',
           '=== CHANGE ===', 'note: Lore/Mara Venn.md', 'action: update', 'why: She is captain, not commander.', '--- content ---', 'Mara Venn captains the salvage tug [[Heron|the Heron]]. She lost two fingers at Kessa Deep.', '=== END ===', '',
           '=== CHANGE ===', 'note: Lore/New Harbor', 'action: create', 'why: A place the story introduces.', '--- content ---', 'New Harbor is where the Heron refits.', '=== END ===', '',
-          '=== CHANGE ===', 'action: update', '--- content ---', 'a block with no note named', '=== END ===', '', 'Tell me which you want.'].join('\n');
+          '=== CHANGE ===', 'action: update', '--- content ---', 'a block with no note named', '=== END ===', '', 'Tell me which you want.', '',
+          '=== BRIEF ===', '## Where things stand', 'The tug has reached Kessa Deep.', '- The pump arc is advancing; Oskar will likely need a character update next run.', ...(asked.includes('CUT BRIEF') ? [] : ['=== END ==='])].join('\n');
       }
       const pieces = text.match(/\S+\s*|\s+/g);
       let i = 0;
       const delay = Number(process.env.MOCK_DELAY || 2);
       const tick = () => {
         if (res.destroyed) return;
+        if (asked.includes('CUT BRIEF') && i >= pieces.length) {
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }] })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          return res.end();
+        }
         if (asked.includes('CUT SHORT') && i === 14) {
           // The reply length ran out: stop part-way through a sentence.
           res.write(`data: ${JSON.stringify({ choices: [chat ? { delta: {}, finish_reason: 'length' } : { text: '', finish_reason: 'length' }] })}\n\n`);

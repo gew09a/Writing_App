@@ -651,6 +651,47 @@ const cloud = http.createServer((req, res) => {
       assert.ok(notes.some((n) => n.rel === 'Lore/New Harbor.md') && notes.find((n) => n.title === 'Mara Venn').keys.includes('Captain Venn'));
       assert.ok((await api('POST', `/api/projects/${pid}/preview`, { story: 'They reached New Harbor.' })).json.lore.included.some((i) => i.title === 'New Harbor'), 'the new note works as lore straight away');
     });
+    const briefFile = path.join(vaultDir, 'Drafts', 'Editor brief.md');
+    await test('the editor keeps a brief beside the story and reads it first next time', async () => {
+      assert.ok(fs.existsSync(briefFile), 'the first run already saved one');
+      assert.strictEqual(fs.readFileSync(briefFile, 'utf8'), '---\nlore: off\n---\n\n## Where things stand\nThe tug has reached Kessa Deep.\n- The pump arc is advancing; Oskar will likely need a character update next run.\n');
+      const g = await edit(pid, { story: 'Mara boarded the tug.', messages: [{ role: 'user', content: 'Carry on.' }] });
+      assert.deepStrictEqual(g.events.find((e) => e.type === 'brief'), { type: 'brief', saved: true, path: 'Drafts/Editor brief.md', words: 25 });
+      assert.strictEqual(g.meta.brief, 'Drafts/Editor brief.md');
+      const sys = JSON.parse(fs.readFileSync(record, 'utf8')).body.messages[0].content;
+      const at = sys.indexOf('# Your brief from earlier sessions\n## Where things stand\nThe tug has reached Kessa Deep.');
+      assert.ok(at > 0 && at < sys.indexOf('# Lore notes as they are now') && !sys.includes('lore: off\n---\n\n## Where'), 'shown ahead of the lore, without its front matter');
+      assert.ok(Changes.parseChanges(g.text).brief && !Changes.parseChanges(g.text).text.includes('Where things stand'), 'and kept out of what the author reads as the answer');
+    });
+    await test('your own edits to the brief are what it reads; a cut-off rewrite never replaces it', async () => {
+      fs.writeFileSync(briefFile, '---\nlore: off\n---\n\nAUTHOR EDIT: watch the Orrin subplot.\n');
+      const g = await edit(pid, { story: 'x', messages: [{ role: 'user', content: 'CUT BRIEF please' }] });
+      assert.ok(JSON.parse(fs.readFileSync(record, 'utf8')).body.messages[0].content.includes('# Your brief from earlier sessions\nAUTHOR EDIT: watch the Orrin subplot.'));
+      assert.deepStrictEqual(g.events.find((e) => e.type === 'brief'), { type: 'brief', saved: false });
+      assert.ok(fs.readFileSync(briefFile, 'utf8').includes('AUTHOR EDIT'), 'the brief on disk is untouched');
+    });
+    await test('the brief is never lore, never offered as a note to change, and follows the document', async () => {
+      assert.deepStrictEqual((await api('GET', `/api/projects/${pid}/editor/brief`)).json, { path: 'Drafts/Editor brief.md', content: 'AUTHOR EDIT: watch the Orrin subplot.', exists: true });
+      const notes = (await api('GET', `/api/projects/${pid}/notes?fresh=1`)).json.notes;
+      const b = notes.find((n) => n.rel === 'Drafts/Editor brief.md');
+      assert.ok(b && b.reserved && b.state === 'off');
+      await api('PUT', `/api/projects/${pid}`, { lorePatch: { 'Drafts/Editor brief.md': 'always' } });
+      const pv = (await api('POST', `/api/projects/${pid}/preview`, { story: 'The Editor brief says AUTHOR EDIT.', full: true })).json;
+      assert.ok(!pv.text.includes('AUTHOR EDIT: watch') && !pv.lore.included.some((i) => i.title === 'Editor brief'), 'the writing model is never sent it');
+      const g = await edit(pid, { story: 'x', messages: [{ role: 'user', content: 'Show me the Editor brief note.' }] });
+      assert.ok(!g.meta.shown.includes('Drafts/Editor brief.md'));
+      const r = await applyChange(pid, { path: 'Drafts/Editor brief.md', action: 'update', content: 'hijack' });
+      assert.ok(r.status === 400 && /own brief/.test(r.json.error));
+      // A document at the top of the vault keeps its brief at the top too.
+      write('Loose Chapter.md', 'Top-level story.');
+      await api('PUT', `/api/projects/${pid}`, { documentPath: 'Loose Chapter.md' });
+      assert.deepStrictEqual((await api('GET', `/api/projects/${pid}/editor/brief`)).json, { path: 'Editor brief.md', content: '', exists: false });
+      const g2 = await edit(pid, { story: 'Top-level story.', messages: [{ role: 'user', content: 'Start.' }] });
+      assert.ok(JSON.parse(fs.readFileSync(record, 'utf8')).body.messages[0].content.includes('(You have no brief yet. Start one at the end of this reply.)'));
+      assert.strictEqual(g2.events.find((e) => e.type === 'brief').path, 'Editor brief.md');
+      assert.ok(fs.existsSync(path.join(vaultDir, 'Editor brief.md')));
+      await api('PUT', `/api/projects/${pid}`, { documentPath: 'Drafts/Chapter 1.md' });
+    });
     await test('changes that must not go through are refused with a reason', async () => {
       const heron = noteText('Lore/Heron.md');
       const cases = [
@@ -756,6 +797,12 @@ const cloud = http.createServer((req, res) => {
       assert.ok(fs.readFileSync(path.join(sv, r.changes[0].note), 'utf8').includes('(Added by the sample editor)'));
       assert.ok(fs.readFileSync(path.join(sv, r.changes[1].note), 'utf8').includes('Sample edit: this closing line'));
       assert.ok(fs.existsSync(path.join(sv, 'Sample notes', 'Proposed by the sample editor.md')));
+      // Its brief builds up from one run to the next.
+      const brief = () => fs.readFileSync(path.join(sv, 'Drafts', 'Editor brief.md'), 'utf8');
+      assert.ok(/I had no brief yet/.test(g.text) && brief().includes('- You asked: "Bring the lore up to date."'));
+      const g2 = await edit(sp, { story: 'x', messages: [{ role: 'user', content: 'Second visit.' }] });
+      assert.ok(/I read my brief from last time first/.test(g2.text));
+      assert.ok(brief().includes('- You asked: "Bring the lore up to date."') && brief().includes('- You asked: "Second visit."'));
     });
     await test('writing in the sample never touches the bundled originals; removing it resets', async () => {
       const rel = 'Drafts/Chapter 1.md';

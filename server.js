@@ -12,6 +12,7 @@ const backends = require('./lib/backends');
 const kobold = require('./lib/kobold');
 const update = require('./lib/update');
 const editor = require('./lib/editor');
+const replyParts = require('./public/changes.js');
 
 if (Number(process.versions.node.split('.')[0]) < 18) {
   console.error(`Writing App needs Node.js 18 or newer. This is ${process.version}. Install the current LTS from https://nodejs.org`);
@@ -79,8 +80,8 @@ function notesFor(project, fresh) {
   const all = vault.scan(project.vaultPath, { fresh });
   const exclude = new Set([project.documentPath, project.instructionsPath].filter(Boolean));
   return all.map((n) => Object.assign({}, n, {
-    state: exclude.has(n.rel) ? 'off' : (project.lore[n.rel] || n.fmLore || project.loreDefault || 'keyword'),
-    reserved: exclude.has(n.rel),
+    state: exclude.has(n.rel) || editor.isBrief(n.rel) ? 'off' : (project.lore[n.rel] || n.fmLore || project.loreDefault || 'keyword'),
+    reserved: exclude.has(n.rel) || editor.isBrief(n.rel), // the document, the instructions note, and the editor's brief are never lore
   }));
 }
 
@@ -333,17 +334,30 @@ async function handleEditor(req, res, m, body) {
       if (info.maxContext) ctx = Math.min(ctx, info.maxContext);
     }
     const maxOutput = Math.min(Math.round(num(conn.editorMaxOutput, 200, 64000, 3000)), Math.floor(ctx / 2));
-    const built = editor.build({ globalInstructions: cfg.globalInstructions, project: p, notes: notesFor(p, true), story: body.story, messages: body.messages, ctx, maxOutput, sample: conn.type === 'sample' });
+    const brief = editor.readBrief(p);
+    const built = editor.build({ globalInstructions: cfg.globalInstructions, project: p, notes: notesFor(p, true), story: body.story, messages: body.messages, ctx, maxOutput, sample: conn.type === 'sample', brief: brief.text });
     res.writeHead(200, Object.assign({ 'Content-Type': 'application/x-ndjson; charset=utf-8' }, CLEAN_HEADERS));
-    write({ type: 'meta', breakdown: built.breakdown, shown: built.shown, listed: built.listed.length, truncated: built.truncated });
+    write({ type: 'meta', breakdown: built.breakdown, shown: built.shown, listed: built.listed.length, truncated: built.truncated, brief: brief.text ? brief.rel : null });
     const gen = backends.generate({ conn: Object.assign({}, conn, { maxOutput, temperature: Math.min(conn.temperature, 0.6) }), built, signal: ac.signal });
     let total = 0;
+    let whole = '';
     let finish = null;
     for (;;) {
       const step = await gen.next();
       if (step.done) { finish = step.value; break; }
       total += step.value.length;
+      whole += step.value;
       write({ type: 'text', text: step.value });
+    }
+    // The editor's notes to itself are the one thing it writes without asking:
+    // saved beside the story, and only when the reply got to the end of them.
+    if (!ac.signal.aborted) {
+      const parsed = replyParts.parseChanges(whole);
+      if (parsed.brief) {
+        let saved = null;
+        if (parsed.briefComplete) { try { saved = editor.saveBrief(p, parsed.brief, path.join(store.DATA_DIR, 'backups', p.id)); } catch (e) { console.error('The editor brief could not be saved:', e.message); } }
+        write(Object.assign({ type: 'brief', saved: !!saved }, saved || {}));
+      }
     }
     if (!total && !ac.signal.aborted) {
       throw httpError(502, finish === 'length'
@@ -364,6 +378,11 @@ async function handleEditor(req, res, m, body) {
   finished = true;
   res.end();
 }
+
+route('GET', /^\/api\/projects\/(\w+)\/editor\/brief$/, async (m) => {
+  const b = editor.readBrief(getProject(m[1]));
+  return { path: b.rel, content: b.text, exists: b.exists };
+});
 
 // Carries out one change the author approved. This is the only way a lore note is ever written.
 route('POST', /^\/api\/projects\/(\w+)\/lore\/apply$/, async (m, body) => {

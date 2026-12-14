@@ -8,6 +8,7 @@
   const START = /^[ \t>*]*={2,}[ \t]*CHANGE[ \t]*={2,}[ \t*]*$/i;
   const END = /^[ \t>*]*={2,}[ \t]*END[ \t]*={2,}[ \t*]*$/i;
   const CONTENT = /^[ \t]*-{2,}[ \t]*content[ \t]*-{2,}[ \t]*$/i;
+  const BRIEF = /^[ \t>*]*={2,}[ \t]*BRIEF[ \t]*={2,}[ \t*]*$/i;
   const ACTIONS = { update: 'update', replace: 'update', edit: 'update', rewrite: 'update', modify: 'update', append: 'append', add: 'append', create: 'create', new: 'create' };
 
   function cleanPath(p) {
@@ -30,12 +31,24 @@
     const prose = [];
     const changes = [];
     let unreadable = 0;
+    let brief = null;
+    let briefComplete = false;
     let i = 0;
     while (i < lines.length) {
+      if (BRIEF.test(lines[i])) {
+        // The editor's updated notes to itself. The last one in a reply is the one that counts.
+        i++;
+        const body = [];
+        while (i < lines.length && !END.test(lines[i]) && !START.test(lines[i]) && !BRIEF.test(lines[i])) { body.push(lines[i]); i++; }
+        briefComplete = i < lines.length && END.test(lines[i]);
+        if (briefComplete) i++;
+        brief = cleanContent(body);
+        continue;
+      }
       if (!START.test(lines[i])) { prose.push(lines[i]); i++; continue; }
       i++;
       const head = {};
-      while (i < lines.length && !CONTENT.test(lines[i]) && !END.test(lines[i]) && !START.test(lines[i])) {
+      while (i < lines.length && !CONTENT.test(lines[i]) && !END.test(lines[i]) && !START.test(lines[i]) && !BRIEF.test(lines[i])) {
         const m = /^[ \t*-]*([A-Za-z]+)[ \t*]*:[ \t]*(.*)$/.exec(lines[i]);
         if (m) head[m[1].toLowerCase()] = m[2].replace(/^[\s*`]+|[\s*`]+$/g, '');
         i++;
@@ -44,7 +57,7 @@
       let closed = false;
       if (i < lines.length && CONTENT.test(lines[i])) {
         i++;
-        while (i < lines.length && !END.test(lines[i]) && !START.test(lines[i])) { body.push(lines[i]); i++; }
+        while (i < lines.length && !END.test(lines[i]) && !START.test(lines[i]) && !BRIEF.test(lines[i])) { body.push(lines[i]); i++; }
       }
       if (i < lines.length && END.test(lines[i])) { closed = true; i++; }
       const note = cleanPath(head.note || head.path || head.file);
@@ -53,7 +66,7 @@
       if (!note || !action || !content) { unreadable++; continue; }
       changes.push({ note, action, why: head.why || head.reason || head.summary || '', content, incomplete: !closed });
     }
-    return { text: prose.join('\n').replace(/\n{3,}/g, '\n\n').trim(), changes, unreadable };
+    return { text: prose.join('\n').replace(/\n{3,}/g, '\n\n').trim(), changes, unreadable, brief: brief && brief.trim() ? brief : null, briefComplete: !!(brief && brief.trim()) && briefComplete };
   }
 
   // What the note would hold if the change were approved.

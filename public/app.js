@@ -1077,6 +1077,7 @@ function renderProject() {
 async function showPrompt() {
   try {
     const r = await api('POST', `/api/projects/${S.project.id}/preview`, { story: storyTail(), direction: $('direction').value, full: true });
+    $('promptTitle').textContent = 'What gets sent to the model';
     $('promptNote').textContent = r.error ? r.error : `Sent to ${r.connection}. About ${fmt(r.breakdown.used - r.breakdown.reply)} tokens, plus room for a ${fmt(r.breakdown.reply)}-token reply. Counts here are estimates; with KoboldCpp the app measures exactly before sending.`;
     $('promptText').textContent = r.text || '';
     $('promptDialog').showModal();
@@ -1188,7 +1189,8 @@ function renderChat() {
       el('h1', { text: 'Talk it over with your editor' }),
       el('p', { text: 'The editor reads the open document and your lore notes. Ask it what it makes of a scene, where the story contradicts the notes, or tell it what has changed and have it bring the lore up to date.' }),
       el('p', { text: 'It can only propose changes to lore notes. Each one is shown to you first, and nothing is written until you approve it.' }),
-      el('p', { class: 'quiet', text: 'This conversation is not saved anywhere. It is gone when you clear it or close the app.' })));
+      el('p', { text: 'It keeps a brief for itself beside your document (Editor brief.md): where the story stands and what to look at next. It reads that first each time and rewrites it as it goes.' }),
+      el('p', { class: 'quiet', text: 'The conversation itself is not saved anywhere. It is gone when you clear it or close the app.' })));
   } else {
     log.replaceChildren(...S.chat.map((m, mi) => {
       if (m.role === 'user') return el('div', { class: 'msg you' }, el('div', { class: 'who', text: 'You' }), el('div', { class: 'body', text: m.text }));
@@ -1198,6 +1200,8 @@ function renderChat() {
         el('div', { class: 'body', text: m.prose || (m.streaming ? 'Thinking…' : '') }),
         m.note ? el('div', { class: 'quiet', text: m.note }) : null,
         m.error ? el('div', { class: 'error', text: m.error }) : null,
+        m.brief ? el('div', { class: 'brief-line' }, m.brief.saved ? `Updated its brief (${m.brief.path}, ${fmt(m.brief.words)} words). ` : 'It began rewriting its brief but the answer was cut off, so the brief was left as it was. ',
+          m.brief.saved ? el('button', { class: 'link', text: 'Read it', onclick: showBrief }) : null) : null,
         (m.changes || []).length ? el('div', { class: 'changes' },
           ...m.changes.map((c, ci) => changeCard(mi, ci)),
           !m.streaming && pending ? el('button', { class: 'primary', text: pending === 1 ? 'Review the change' : `Review ${pending} changes`, onclick: () => openReview(mi, m.changes.findIndex((c) => c.status === 'pending')) }) : null) : null);
@@ -1251,7 +1255,8 @@ async function sendChat() {
         buf = buf.slice(i + 1);
         if (!line) continue;
         const ev = JSON.parse(line);
-        if (ev.type === 'meta') reply.note = `Read ${ev.shown.length} lore ${ev.shown.length === 1 ? 'note' : 'notes'}${ev.listed ? ` (${ev.listed} more ${ev.listed === 1 ? 'is' : 'are'} listed by name only)` : ''} and ${fmt(ev.breakdown.story)} tokens of the story${ev.truncated ? ', with the earliest part left out' : ''}.`;
+        if (ev.type === 'brief') reply.brief = ev;
+        else if (ev.type === 'meta') reply.note = `${ev.brief ? 'Read its brief first, then' : 'Read'} ${ev.shown.length} lore ${ev.shown.length === 1 ? 'note' : 'notes'}${ev.listed ? ` (${ev.listed} more ${ev.listed === 1 ? 'is' : 'are'} listed by name only)` : ''} and ${fmt(ev.breakdown.story)} tokens of the story${ev.truncated ? ', with the earliest part left out' : ''}.`;
         else if (ev.type === 'text') reply.raw += ev.text;
         else if (ev.type === 'done' && ev.reason === 'length') reply.error = "The answer ran out of length before it finished. Raise the editor's reply length on the Model tab if this keeps happening.";
         else if (ev.type === 'error') throw new Error(ev.message);
@@ -1278,6 +1283,20 @@ function editorStory() {
   const limit = Math.max(40000, (c.type === 'kobold' ? (c.editorContextLength || c.contextLength) : c.contextLength || 16384) * 6);
   return editor.value.length > limit ? editor.value.slice(-limit) : editor.value;
 }
+
+async function showBrief() {
+  if (!S.project) return;
+  try {
+    const b = await api('GET', `/api/projects/${S.project.id}/editor/brief`);
+    $('promptTitle').textContent = "The editor's brief";
+    $('promptNote').textContent = b.path
+      ? `${b.path}. The editor reads this first every time and rewrites it as it works. It is an ordinary note: edit it in Obsidian and your version is what it reads next. It is never sent to the writing model.`
+      : 'Open a document first. The brief is kept in the same folder as the document.';
+    $('promptText').textContent = b.content || (b.path ? 'No brief yet. The editor starts one the first time it has something to carry forward.' : '');
+    $('promptDialog').showModal();
+  } catch (e) { showBanner(e.message); }
+}
+$('chatBrief').addEventListener('click', showBrief);
 
 $('chatSend').addEventListener('click', sendChat);
 $('chatInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !S.chatBusy) { e.preventDefault(); sendChat(); } });

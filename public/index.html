@@ -39,6 +39,7 @@
         <textarea id="chatInput" rows="2" placeholder="Ask your editor something, or tell it what to bring up to date. Enter sends; Shift+Enter makes a new line."></textarea>
         <div class="chat-buttons">
           <button id="chatSend" class="primary" type="button">Send</button>
+          <button id="chatBrief" type="button" title="Read the notes the editor keeps for itself">Brief</button>
           <button id="chatClear" type="button" title="Forget this conversation">Clear</button>
         </div>
       </div>
@@ -127,7 +128,7 @@
 
 <dialog id="promptDialog">
   <form method="dialog" class="dialog-body wide">
-    <h2>What gets sent to the model</h2>
+    <h2 id="promptTitle">What gets sent to the model</h2>
     <p class="quiet" id="promptNote"></p>
     <pre id="promptText"></pre>
     <div class="dialog-actions"><button value="cancel">Close</button></div>

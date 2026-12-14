@@ -134,8 +134,10 @@ select { padding-right: 4px; }
 .changes > .primary { margin-top: 6px; }
 .chat-send { display: flex; gap: 8px; margin-top: 10px; align-items: stretch; }
 .chat-send textarea { flex: 1; resize: none; background: var(--page); border: 1px solid var(--line); border-radius: 6px; padding: 9px 12px; line-height: 1.45; }
-.chat-buttons { display: flex; flex-direction: column; gap: 6px; }
-.chat-buttons .primary { min-width: 92px; flex: 1; }
+.chat-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.chat-buttons .primary { grid-column: 1 / -1; min-width: 132px; }
+.chat-buttons button:not(.primary) { padding: 5px 8px; font-size: 13px; }
+.msg .brief-line { margin-top: 8px; color: var(--muted); font-size: 12.5px; }
 
 /* Approving a proposed change */
 .review .review-what { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }

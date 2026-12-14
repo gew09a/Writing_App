@@ -137,6 +137,15 @@ and have it bring the lore up to date.
   instructions note.
 - **The conversation is not saved.** It lives in memory only and is gone when
   you press Clear, switch project, or close the app.
+- **Its brief is what carries over.** The editor keeps short notes for itself
+  in `Editor brief.md`, in the same folder as the open document: where the
+  story stands, arcs in motion, what will need a lore update next time. It is
+  shown its brief before anything else on every run, and rewrites it when a
+  reply leaves something worth carrying forward. This is the one file it
+  writes without asking. It is an ordinary note, so you can read or edit it in
+  Obsidian (the Brief button shows it too) and your version is what it reads
+  next. It is never used as lore and never sent to the writing model. Whatever
+  the editor chooses to note from a conversation ends up there.
 - **Its own model.** With KoboldCpp, the Model tab shows the editor's settings
   while you are in Editor: its model (a reasoning model, say), context length
   and reply length. Writing and the editor each remember their own. Only one
