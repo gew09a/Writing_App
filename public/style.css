@@ -90,7 +90,13 @@ select { padding-right: 4px; }
 .banner.info { border-color: var(--pin); }
 
 /* The page */
-.desk { flex: 1; min-height: 0; display: flex; padding: 0 16px; }
+.desk { flex: 1; min-height: 0; display: flex; padding: 0 16px; position: relative; }
+/* Marks the line where the newest passage begins. Clicking it brings its direction back. */
+.gen-mark { position: absolute; width: 18px; height: 18px; padding: 0; border: 0; background: none; cursor: pointer; }
+.gen-mark::before { content: ""; position: absolute; left: 5px; top: 3px; border: 6px solid transparent; border-left: 9px solid var(--pin); border-right: 0; }
+.gen-mark:hover::before, .gen-mark:focus-visible::before { border-left-color: var(--text); }
+.gen-mark.plain { cursor: default; }
+.gen-mark.plain::before { border-left-color: var(--line); }
 #editor {
   flex: 1; width: 100%; resize: none; border: 1px solid var(--line); border-radius: 4px; background: var(--page);
   font-family: "Sitka Text", "Charter", "Bitstream Charter", "Iowan Old Style", Georgia, serif;
@@ -159,6 +165,7 @@ select { padding-right: 4px; }
 .seg-instr { background: var(--instr); }
 .seg-memo { background: var(--memo); }
 .seg-lore { background: var(--mark-fill); }
+.seg-dir { background: var(--pin); }
 .seg-story { background: var(--story); }
 .seg-reply { background: repeating-linear-gradient(135deg, var(--line) 0 3px, transparent 3px 6px); border-left: 1px solid var(--line); }
 .meter-bar.over { border-color: var(--danger); }
@@ -166,11 +173,12 @@ select { padding-right: 4px; }
 .meter-legend b { font-weight: 600; color: var(--text); }
 .meter-legend .key::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; border: 1px solid var(--line); }
 .key.instr::before { background: var(--instr); } .key.memo::before { background: var(--memo); } .key.lore::before { background: var(--mark-fill); }
-.key.story::before { background: var(--story); } .key.reply::before { background: repeating-linear-gradient(135deg, var(--line) 0 2px, transparent 2px 4px); }
+.key.dir::before { background: var(--pin); } .key.story::before { background: var(--story); } .key.reply::before { background: repeating-linear-gradient(135deg, var(--line) 0 2px, transparent 2px 4px); }
 .meter-legend .total { margin-left: auto; }
 .meter-legend .warn { color: var(--danger); }
-.send { display: flex; gap: 8px; }
-.send input { flex: 1; padding: 9px 12px; }
+.send { display: flex; gap: 8px; align-items: flex-end; }
+.send textarea { flex: 1; min-width: 0; resize: none; overflow-y: hidden; padding: 9px 12px; line-height: 1.45; background: var(--page); border: 1px solid var(--line); border-radius: 6px; }
+.send-hint { margin-top: 6px; font-size: 12.5px; }
 .send button { padding: 9px 16px; }
 .send .primary { min-width: 108px; }
 
@@ -272,7 +280,7 @@ dialog:has(.wide) { width: min(900px, 92vw); }
   .bar { flex-wrap: wrap; }
   #wordCount, #fontDown, #fontUp { display: none; }
   .send { flex-wrap: wrap; }
-  .send input { flex-basis: 100%; }
+  .send textarea { flex-basis: 100%; }
   .send button { flex: 1; }
   #editor { padding: 20px 16px 48px; }
   .composer { padding-top: 8px; }

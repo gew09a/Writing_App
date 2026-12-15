@@ -91,6 +91,8 @@ async function koboldInfoCached(conn) {
   return koboldCache.info;
 }
 
+const DIRECTION_LIMIT = 100000;
+
 async function build(project, { story, direction }, { exact }) {
   const cfg = store.loadConfig();
   const conn = store.getConnection(cfg.active) || cfg.connections[0];
@@ -108,7 +110,10 @@ async function build(project, { story, direction }, { exact }) {
     if (n) instructions = n.body;
   }
   story = String(story || '').replace(/\r\n/g, '\n').replace(/^[\udc00-\udfff]/, '');
-  direction = String(direction || '').trim().slice(0, 4000);
+  // Nothing the author typed is cut off quietly: the direction goes whole and is
+  // counted against the context like everything else.
+  direction = String(direction || '').replace(/\r\n/g, '\n').trim();
+  if (direction.length > DIRECTION_LIMIT) throw httpError(400, `The direction is ${direction.length.toLocaleString('en-US')} characters long. The most it can be is ${DIRECTION_LIMIT.toLocaleString('en-US')}; text that long belongs in the document itself.`);
   const memory = String(project.memory || '');
   const authorsNote = String(project.authorsNote || '');
   const scanChars = Math.round(num(project.scanWords, 50, 100000, 1000) * 6);

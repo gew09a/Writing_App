@@ -68,6 +68,20 @@ What is kept is in plain folders you can see:
 
 Then type, or write a direction, and press Continue (Ctrl+Enter). Esc stops.
 
+The direction box takes as much as you give it. **Enter** sends and
+**Shift+Enter** makes a new line, so you can paste or type whole paragraphs,
+for instance rough draft text to be rewritten. It grows as you type, goes to
+the model whole, and shows in the context meter. A rewrite can only be as long
+as Reply length (Model tab) allows; the box says so when the direction is
+longer than that.
+
+While a passage is being written the page stays where the passage began, so
+you read from its first line. A small marker in the margin shows that line.
+**Undo** removes the passage and puts its direction back in the box, ready to
+change and send again; clicking the marker does the same without removing
+anything. The marker and the remembered direction last for the session and are
+never written into your note.
+
 To try everything without a model, choose **Open the sample project** and
 follow `samples/CHECKLIST.md`.
 

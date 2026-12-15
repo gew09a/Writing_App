@@ -203,8 +203,10 @@ async function openDoc(path, quiet) {
       await api('PUT', `/api/projects/${S.project.id}`, { documentPath: path });
       await refreshNotes();
     }
-    editor.scrollTop = editor.scrollHeight;
+    setPastEnd();
+    showEnd();
     editor.setSelectionRange(editor.value.length, editor.value.length);
+    showEnd();
     setSaveState('');
     renderHeader();
     updateWordCount();
@@ -273,6 +275,7 @@ function showGone() {
 }
 
 editor.addEventListener('input', () => {
+  placeMark();
   S.doc.dirty = true;
   setSaveState('Saving…');
   scheduleSave();
@@ -424,6 +427,7 @@ function renderMeter() {
     el('i', { class: 'seg-instr', style: `flex: 0 0 ${pct(b.instructions)}` }),
     el('i', { class: 'seg-memo', style: `flex: 0 0 ${pct(b.memory || 0)}` }),
     el('i', { class: 'seg-lore', style: `flex: 0 0 ${pct(b.lore)}` }),
+    el('i', { class: 'seg-dir', style: `flex: 0 0 ${pct(b.direction || 0)}` }),
     el('i', { class: 'seg-story', style: `flex: 0 0 ${pct(b.story)}` }),
     el('i', { style: 'flex: 1 1 0' }),
     el('i', { class: 'seg-reply', style: `flex: 0 0 ${pct(b.reply)}` }),
@@ -433,6 +437,7 @@ function renderMeter() {
     el('span', { class: 'key instr' }, 'Instructions ', el('b', { text: fmt(b.instructions) })),
     b.memory ? el('span', { class: 'key memo' }, 'Memory ', el('b', { text: fmt(b.memory) })) : null,
     el('span', { class: 'key lore' }, 'Lore ', el('b', { text: fmt(b.lore) }), ` (${n} ${n === 1 ? 'note' : 'notes'})`),
+    b.direction ? el('span', { class: 'key dir' }, 'Direction ', el('b', { text: fmt(b.direction) })) : null,
     el('span', { class: 'key story' }, 'Story ', el('b', { text: fmt(b.story) }), p.truncated ? ' (earlier text left out)' : ''),
     el('span', { class: 'key reply' }, 'Reply ', el('b', { text: fmt(b.reply) })),
   ];
@@ -456,6 +461,7 @@ function updateButtons() {
   $('undoBtn').disabled = !has || !!S.generating || !S.lastGen;
   $('retryBtn').disabled = !has || !!S.generating || !S.lastGen;
   $('direction').disabled = !has;
+  placeMark();
 }
 
 async function generate(direction) {
@@ -465,7 +471,7 @@ async function generate(direction) {
   const gen = { ac: new AbortController(), start, text: '', direction, failed: false };
   S.generating = gen;
   editor.readOnly = true;
-  editor.scrollTop = editor.scrollHeight;
+  showFrom(); // the new passage starts near the top of the page and the view stays there
   updateButtons();
   try {
     const res = await fetch(`/api/projects/${S.project.id}/generate`, {
@@ -510,20 +516,112 @@ async function generate(direction) {
     S.doc.dirty = true;
     setSaveState('Saving…');
     await saveNow();
-    if (!gen.failed && !gen.ac.signal.aborted) $('direction').value = '';
+    if (!gen.failed && !gen.ac.signal.aborted) { $('direction').value = ''; fitBox($('direction')); directionHint(); }
   }
   updateWordCount();
   updateButtons();
   schedulePreview();
-  editor.focus();
+  // Hand the page back for typing without moving it: the reader is still at the top of the new passage.
+  const keep = editor.scrollTop;
+  editor.focus({ preventScroll: true });
   editor.setSelectionRange(editor.value.length, editor.value.length);
+  editor.scrollTop = keep;
 }
 
+// New text is added without moving the view, so it can be read from where it began.
 function appendText(gen, text) {
-  const stick = editor.scrollHeight - editor.scrollTop - editor.clientHeight < 120;
+  const keep = editor.scrollTop;
   gen.text += text;
   editor.value += text;
-  if (stick) editor.scrollTop = editor.scrollHeight;
+  editor.scrollTop = keep;
+  if (!gen.marked && gen.text.trim()) { gen.marked = true; placeMark(); }
+}
+
+// The page can always be scrolled until its last line sits near the top. That is
+// what lets a new passage begin near the top with room below it to fill.
+function lineHeight() { return parseFloat(getComputedStyle(editor).lineHeight) || 28; }
+function setPastEnd() {
+  if (!editor.clientHeight) return;
+  editor.style.paddingBottom = `${Math.max(160, editor.clientHeight - Math.round(lineHeight() * 5))}px`;
+}
+function textBottom() { return editor.scrollHeight - (parseFloat(getComputedStyle(editor).paddingBottom) || 0); }
+// The last screenful of text, with some air under it.
+function showEnd() { editor.scrollTop = Math.max(0, textBottom() + Math.min(320, editor.clientHeight * 0.4) - editor.clientHeight); }
+// The last few lines of what is already written at the top, the rest of the page free for what comes next.
+function showFrom() { editor.scrollTop = Math.max(0, textBottom() - Math.round(lineHeight() * 4)); }
+if (window.ResizeObserver) new ResizeObserver(setPastEnd).observe(editor);
+
+// A text box that grows with what is typed, up to a share of the window.
+function fitBox(box) {
+  const max = Math.max(120, Math.round(window.innerHeight * 0.4));
+  box.style.height = 'auto';
+  box.style.overflowY = 'hidden';
+  const want = box.scrollHeight + 2;
+  if (want > box.offsetHeight) box.style.height = `${Math.min(want, max)}px`;
+  if (want > max) box.style.overflowY = 'auto';
+}
+
+// ---- the marker beside the newest passage
+// The story file stays clean: nothing is written into the text. A small marker
+// in the margin shows where the newest passage begins and remembers the
+// direction that produced it (for this session only).
+function measureY(at) {
+  const cs = getComputedStyle(editor);
+  const mirror = document.createElement('div');
+  for (const k of ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'tabSize', 'paddingLeft', 'paddingRight', 'paddingTop']) mirror.style[k] = cs[k];
+  Object.assign(mirror.style, { position: 'absolute', visibility: 'hidden', left: '-99999px', top: '0', boxSizing: 'border-box', width: `${editor.clientWidth}px`, whiteSpace: 'pre-wrap', overflowWrap: 'break-word' });
+  const probe = document.createElement('span');
+  probe.textContent = (editor.value.slice(at, at + 80).match(/^\S+/) || ['x'])[0]; // the first word, so it wraps as it does on the page
+  mirror.append(document.createTextNode(editor.value.slice(0, at)), probe);
+  document.body.append(mirror);
+  const y = probe.offsetTop;
+  mirror.remove();
+  return y;
+}
+
+function placeMark() {
+  const mark = $('genMark');
+  const g = S.generating || S.lastGen;
+  const shown = g && g.text && g.text.trim() && !editor.hidden && S.mode !== 'editor' && editor.value.substr(g.start, g.text.length) === g.text;
+  if (!shown) { mark.hidden = true; return; }
+  const at = g.start + (g.text.length - g.text.trimStart().length);
+  const key = `${at}/${editor.clientWidth}/${getComputedStyle(editor).fontSize}`;
+  if (g.markKey !== key) { g.markY = measureY(at); g.markKey = key; }
+  const lh = lineHeight();
+  const y = g.markY - editor.scrollTop;
+  if (y < -2 || y > editor.clientHeight - lh) { mark.hidden = true; return; }
+  mark.hidden = false;
+  mark.style.top = `${editor.offsetTop + editor.clientTop + y + Math.round((lh - 18) / 2)}px`;
+  mark.style.left = `${editor.offsetLeft + editor.clientLeft + (parseFloat(getComputedStyle(editor).paddingLeft) || 28) - 24}px`;
+  mark.classList.toggle('plain', !g.direction);
+  mark.title = g.direction
+    ? `This passage began here. Click to put its direction back in the box:\n\n${g.direction.length > 400 ? `${g.direction.slice(0, 400)}…` : g.direction}`
+    : 'This passage began here. It was written without a direction.';
+}
+
+// Puts a direction back in the box so it can be changed and sent again.
+function restoreDirection(text, ask) {
+  const box = $('direction');
+  if (!text || box.value.trim() === text) { box.focus(); return; }
+  if (ask && box.value.trim() && !confirm('Replace what is in the direction box with the direction that produced this passage?')) return;
+  box.value = text;
+  fitBox(box);
+  directionHint();
+  schedulePreview();
+  box.focus();
+}
+
+$('genMark').addEventListener('click', () => { const g = S.generating || S.lastGen; if (g && g.direction) restoreDirection(g.direction, true); });
+editor.addEventListener('scroll', placeMark);
+window.addEventListener('resize', debounce(placeMark, 120));
+
+// A long direction is often draft text to be reworked, and the reply length caps what comes back.
+function directionHint() {
+  const hint = $('directionHint');
+  const words = ($('direction').value.trim().match(/\S+/g) || []).length;
+  const room = Math.max(30, Math.round(((activeConn().maxOutput || 400) * 0.7) / 10) * 10);
+  hint.hidden = words <= room;
+  if (!hint.hidden) hint.textContent = `This direction is about ${fmt(words)} words and Reply length allows about ${fmt(room)}. If you want all of it rewritten, raise Reply length in the Model tab first.`;
 }
 
 function removeLastPassage() {
@@ -550,15 +648,28 @@ $('goBtn').addEventListener('click', () => {
   if (S.generating) S.generating.ac.abort();
   else generate($('direction').value.trim());
 });
-$('undoBtn').addEventListener('click', () => { if (removeLastPassage()) schedulePreview(); });
+$('undoBtn').addEventListener('click', () => {
+  const g = S.lastGen;
+  if (!removeLastPassage()) return;
+  // The direction that produced it comes back, so it can be changed and sent again.
+  if (g && g.direction && !$('direction').value.trim()) restoreDirection(g.direction, false);
+  schedulePreview();
+});
 $('retryBtn').addEventListener('click', () => {
   const g = S.lastGen;
   if (!g) return;
   const direction = $('direction').value.trim() || g.direction;
   if (removeLastPassage()) generate(direction);
 });
-$('direction').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !S.generating) { e.preventDefault(); generate($('direction').value.trim()); } });
-$('direction').addEventListener('input', () => schedulePreview());
+// Enter sends; Shift+Enter makes a new line, so a direction can run to paragraphs.
+$('direction').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (!S.generating) generate($('direction').value.trim());
+});
+$('direction').addEventListener('input', () => { fitBox($('direction')); directionHint(); schedulePreview(); });
+window.addEventListener('resize', () => { fitBox($('direction')); fitBox($('chatInput')); });
 document.addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]')) return;
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (!S.generating && S.doc.path) generate($('direction').value.trim()); }
@@ -859,6 +970,7 @@ async function saveConn(id, patch) {
     const r = await api('PUT', `/api/connections/${id}`, patch);
     S.config = r.config;
     renderChip();
+    directionHint();
     schedulePreview();
   } catch (e) {
     showBanner(e.message);
@@ -1222,6 +1334,7 @@ function renderChat() {
   const log = $('chatLog');
   if (!log || S.mode !== 'editor') { renderChatControls(); return; }
   const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 140;
+  const was = log.scrollTop;
   if (!S.chat.length) {
     log.replaceChildren(el('div', { class: 'chat-empty' },
       el('h1', { text: 'Talk it over with your editor' }),
@@ -1245,7 +1358,21 @@ function renderChat() {
           !m.streaming && pending ? el('button', { class: 'primary', text: pending === 1 ? 'Review the change' : `Review ${pending} changes`, onclick: () => openReview(mi, m.changes.findIndex((c) => c.status === 'pending')) }) : null) : null);
     }));
   }
-  if (stick) log.scrollTop = log.scrollHeight;
+  if (S.chat.length >= 2 && S.chatHold === S.chat.length) {
+    // The newest answer is read from its first line: your message sits at the top
+    // (or its last lines, if it is long), the answer fills in below, and the view
+    // does not follow it down.
+    const you = log.children[log.children.length - 2];
+    const reply = log.children[log.children.length - 1];
+    const top = log.getBoundingClientRect().top;
+    const y = (node) => node.getBoundingClientRect().top - top + log.scrollTop;
+    const pad = parseFloat(getComputedStyle(log).paddingTop) || 0;
+    const target = Math.max(0, Math.max(y(you) - pad, y(reply) - Math.round(log.clientHeight * 0.35)));
+    reply.style.minHeight = `${Math.max(0, Math.round(log.clientHeight - (y(reply) - target) - pad - 24))}px`;
+    log.scrollTop = S.chatHoldNew ? target : was;
+    S.chatHoldNew = false;
+  } else if (stick) log.scrollTop = log.scrollHeight;
+  else log.scrollTop = was;
   renderChatControls();
 }
 
@@ -1267,10 +1394,12 @@ async function sendChat() {
   const reply = { role: 'assistant', raw: '', prose: '', changes: [], streaming: true };
   S.chat.push(reply);
   $('chatInput').value = '';
+  fitBox($('chatInput'));
   const ac = new AbortController();
   S.chatBusy = ac;
+  S.chatHold = S.chat.length;
+  S.chatHoldNew = true;
   renderChat();
-  $('chatLog').scrollTop = $('chatLog').scrollHeight;
   const messages = S.chat.slice(0, -1).map((m) => ({ role: m.role, content: m.role === 'user' ? m.text : Changes.forHistory(m) })).filter((m) => m.content);
   let last = 0;
   try {
@@ -1337,7 +1466,8 @@ async function showBrief() {
 $('chatBrief').addEventListener('click', showBrief);
 
 $('chatSend').addEventListener('click', sendChat);
-$('chatInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !S.chatBusy) { e.preventDefault(); sendChat(); } });
+$('chatInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !S.chatBusy) { e.preventDefault(); sendChat(); } });
+$('chatInput').addEventListener('input', () => fitBox($('chatInput')));
 $('chatClear').addEventListener('click', () => { if (!S.chatBusy) { S.chat = []; renderChat(); } });
 
 // ---------------------------------------------------------------- approving the editor's proposed changes

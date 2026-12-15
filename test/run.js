@@ -522,6 +522,30 @@ const cloud = http.createServer((req, res) => {
       const sent = JSON.parse(fs.readFileSync(record, 'utf8'));
       assert.ok(/Write the opening of the story\. Follow this direction from the author: Open on the ice\./.test(sent.body.messages[1].content));
     });
+    await test('a long direction with paragraphs reaches the model whole, set apart from the task', async () => {
+      const para = (n) => `Draft part ${n}: ` + 'she went down the ladder and it was dark and she kept going. '.repeat(26).trim();
+      const direction = `Rewrite this in the story's voice:\r\n\r\n${para(1)}\r\n\r\n${para(2)}\r\n\r\n${para(3)}`;
+      const whole = direction.replace(/\r\n/g, '\n');
+      assert.ok(whole.length > 4500, 'longer than the old 4,000-character cut-off');
+      const pre = (await api('POST', `/api/projects/${pid}/preview`, { story: 'Mara waited.', direction })).json;
+      assert.ok(pre.breakdown.direction > 800, `counted in the context: ${pre.breakdown.direction}`);
+      assert.ok(pre.breakdown.used >= pre.breakdown.direction + pre.breakdown.reply);
+      const g = await generate(pid, { story: 'Mara waited.', direction });
+      assert.strictEqual(g.error, undefined);
+      const task = JSON.parse(fs.readFileSync(record, 'utf8')).body.messages[1].content;
+      assert.ok(task.includes(`\n-----\n${whole}\n-----\n`), 'every paragraph, between its two lines of dashes');
+      assert.ok(task.includes(`${para(3)}\n-----`), 'the last paragraph is not cut off');
+      assert.ok(!task.includes('Follow this direction from the author:'), 'not squeezed into the one-line form');
+      assert.ok(/Write only the new text[\s\S]*End on a complete sentence/.test(task.slice(task.indexOf(para(3)))), 'the closing rules still come last');
+    });
+    await test('a direction is never cut quietly: past the limit it is refused with the reason', async () => {
+      const r = await api('POST', `/api/projects/${pid}/preview`, { story: 'Mara waited.', direction: 'x'.repeat(100001) });
+      assert.ok(/100,001 characters/.test(r.json.error), JSON.stringify(r.json).slice(0, 200));
+      const g = await generate(pid, { story: 'Mara waited.', direction: 'x'.repeat(100001) });
+      assert.ok(/100,001 characters/.test(g.error || ''), JSON.stringify(g).slice(0, 200));
+      const built = await require('../lib/prompt.js').assemble({ instructions: 'i', story: 'Mara waited. '.repeat(50), direction: 'word '.repeat(4000), ctx: 4096, maxOutput: 300, style: 'chat' }).then(() => null, (e) => e);
+      assert.ok(built && /your direction \([\d,]+ tokens of it\)[\s\S]*shorten the direction/.test(built.message), built && built.message);
+    });
     await test('text cut in the middle of an emoji is repaired before sending', async () => {
       const g = await generate(pid, { story: '\udc00Mara waited.' });
       assert.strictEqual(g.error, undefined);

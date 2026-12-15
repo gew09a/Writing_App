@@ -30,6 +30,7 @@
     <div id="banner" class="banner" hidden></div>
     <section class="desk">
       <textarea id="editor" hidden placeholder="Start writing, or give a direction below and press Continue."></textarea>
+      <button id="genMark" class="gen-mark" type="button" hidden aria-label="Where the last passage begins"></button>
       <div id="empty" class="empty" hidden></div>
     </section>
     <section class="editor-room" id="editorRoom" hidden>
@@ -51,11 +52,12 @@
         <div class="meter-legend" id="meterLegend"></div>
       </div>
       <div class="send">
-        <input id="direction" type="text" placeholder="Direction for the next passage (optional)" autocomplete="off">
+        <textarea id="direction" rows="1" placeholder="Direction for the next passage (optional). Enter sends; Shift+Enter makes a new line." autocomplete="off"></textarea>
         <button id="undoBtn" title="Remove the passage that was just written">Undo</button>
         <button id="retryBtn" title="Remove the last passage and write it again">Retry</button>
         <button id="goBtn" class="primary" title="Ctrl+Enter">Continue</button>
       </div>
+      <div class="send-hint quiet" id="directionHint" hidden></div>
     </footer>
   </div>
   <aside id="panel">
