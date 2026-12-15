@@ -193,8 +193,11 @@ from" (or in `package.json` under `repository`), checks that it is a complete
 Writing App build that will start, replaces its own files, and reopens.
 
 - `data/`, `runtime/` and your vaults are never touched by an update.
-- A copy made with `git clone` is not updated by the button (so work in
-  progress is never overwritten). Use `git pull` there.
+- A copy made with `git clone` updates through git: the button backs up your
+  writing, checks the incoming build the same way, then does a fast-forward
+  `git pull` and restarts, so git stays in step with what is on disk. Changes
+  or commits of your own are never overwritten; if any are in the way it stops
+  and says which. `git pull` by hand works just as well.
 - If a build ever fails to open: download the ZIP of an earlier version from
   GitHub and unzip it over the app folder. Your `data` folder stays as it is.
 

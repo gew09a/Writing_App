@@ -1025,14 +1025,107 @@ const cloud = http.createServer((req, res) => {
         assert.ok(!fs.existsSync(path.join(copy, 'data-dev')) && fs.existsSync(path.join(tmp, 'data-dev', 'config.json')), 'its settings live outside the app folder');
         dev.kill('SIGTERM');
       });
-      await test('a git checkout is never overwritten by the button', async () => {
+      await test('a folder that only looks like a git checkout is left alone, with the reason', async () => {
         fs.mkdirSync(path.join(copy, '.git'));
         global.fakeGitHub.sha = 'fff0000def5678abc1234def5678abc1234def56';
+        const before = fs.readFileSync(path.join(copy, 'package.json'), 'utf8');
         const r = await call('POST', '/api/update/install');
-        assert.ok(r.status === 409 && /git pull/.test(r.json.error));
+        assert.ok(r.status === 409 && /git pull/.test(r.json.error), JSON.stringify(r.json));
         assert.ok((await call('GET', '/api/update')).json.gitClone);
+        assert.strictEqual(fs.readFileSync(path.join(copy, 'package.json'), 'utf8'), before);
       });
       proc.kill('SIGTERM');
+
+      // A real git checkout, following a remote that lives in a folder (no network needed).
+      const { spawnSync, execFileSync } = require('child_process');
+      if (spawnSync('git', ['--version']).status !== 0) {
+        console.log('  --   git is not installed here, so the git checkout update tests were not run');
+      } else {
+        const g = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+        const origin = path.join(tmp, 'git-origin.git');
+        const src = path.join(tmp, 'git-src');
+        const clone = path.join(tmp, 'git-clone');
+        fs.mkdirSync(origin); fs.mkdirSync(src);
+        g(origin, 'init', '--quiet', '--bare', '-b', 'main');
+        for (const [rel, data] of Object.entries(current)) { const f = path.join(src, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, data); }
+        g(src, 'init', '--quiet', '-b', 'main');
+        g(src, 'add', '-A'); g(src, 'commit', '--quiet', '-m', 'build one');
+        g(src, 'remote', 'add', 'origin', origin); g(src, 'push', '--quiet', '-u', 'origin', 'main');
+        g(tmp, 'clone', '--quiet', origin, clone);
+        const publish = (message, change) => { change(); g(src, 'add', '-A'); g(src, 'commit', '--quiet', '-m', message); g(src, 'push', '--quiet', 'origin', 'main'); return g(src, 'rev-parse', 'HEAD'); };
+        fs.writeFileSync(path.join(clone, 'my own notes.txt'), 'a file the user put next to the app');
+        const gdata = path.join(clone, 'data');
+        const gproc = spawn(process.execPath, [path.join(clone, 'server.js')], { env: Object.assign({}, process.env, { PORT: '18439', WRITING_APP_DATA: gdata, WRITING_APP_GITHUB_API: `${cloudBase}/gh`, WRITING_APP_GITHUB_CODELOAD: `${cloudBase}/dl` }), stdio: ['ignore', 'pipe', 'pipe'] });
+        const gcall = async (method, url, body) => { const r = await fetch(`http://127.0.0.1:18439${url}`, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, json: await r.json() }; };
+        await waitFor(async () => { try { return (await fetch('http://127.0.0.1:18439/api/state')).ok; } catch (e) { return false; } });
+        await gcall('POST', '/api/projects', { name: 'Checkout story', vaultPath: uvault });
+        const head = () => g(clone, 'rev-parse', 'HEAD');
+        const first = head();
+
+        await test('git checkout: Check for updates asks git, and says when it is current', async () => {
+          const st = (await gcall('GET', '/api/update')).json;
+          assert.ok(st.gitClone && !st.workingCopy);
+          const c = (await gcall('POST', '/api/update/check')).json;
+          assert.ok(c.upToDate && c.remote.sha === first && c.git.branch === 'main' && c.git.from === origin.replace(/\.git$/, ''), JSON.stringify(c));
+          const again = await gcall('POST', '/api/update/install');
+          assert.ok(again.status === 409 && /already has the newest/.test(again.json.error));
+        });
+        let second;
+        await test('git checkout: a newer build is reported with its version and message', async () => {
+          second = publish('build two', () => {
+            fs.writeFileSync(path.join(src, 'package.json'), JSON.stringify(Object.assign(JSON.parse(current['package.json']), { version: '9.9.9' }), null, 2));
+            fs.writeFileSync(path.join(src, 'lib', 'added-by-pull.js'), "module.exports = 'new';\n");
+            fs.appendFileSync(path.join(src, 'README.md'), '\nA line added in build two.\n');
+            fs.rmSync(path.join(src, 'samples', 'CHECKLIST.md'));
+          });
+          const c = (await gcall('POST', '/api/update/check')).json;
+          assert.ok(!c.upToDate && c.remote.sha === second && c.remote.version === '9.9.9' && c.remote.message === 'build two' && c.localVersion === thisVersion, JSON.stringify(c));
+        });
+        await test('git checkout: your own changes in the way stop the update, and nothing is overwritten', async () => {
+          fs.appendFileSync(path.join(clone, 'README.md'), '\nMY OWN EDIT\n');
+          const r = await gcall('POST', '/api/update/install');
+          assert.ok(r.status === 409 && /README\.md/.test(r.json.error) && /Nothing was changed/.test(r.json.error), JSON.stringify(r.json));
+          assert.strictEqual(head(), first);
+          assert.ok(/overwrite: README\.md\. /.test(r.json.error), 'the file is named exactly');
+          assert.strictEqual((await gcall('GET', '/api/update')).json.backups.length, 0, 'stopped before the backup, so failed tries leave no pile of backups');
+          assert.ok(fs.readFileSync(path.join(clone, 'README.md'), 'utf8').endsWith('MY OWN EDIT\n'));
+          g(clone, 'checkout', '--', 'README.md');
+        });
+        await test('git checkout: a build that would not start is refused before anything changes', async () => {
+          const good = fs.readFileSync(path.join(src, 'lib', 'prompt.js'));
+          publish('build three (broken)', () => fs.appendFileSync(path.join(src, 'lib', 'prompt.js'), '\nfunction ( {\n'));
+          const r = await gcall('POST', '/api/update/install');
+          assert.ok(r.status === 502 && /lib\/prompt\.js/.test(r.json.error) && /would not start/.test(r.json.error), JSON.stringify(r.json));
+          assert.strictEqual(head(), first);
+          publish('build four', () => fs.writeFileSync(path.join(src, 'lib', 'prompt.js'), good));
+        });
+        await test('git checkout: the button backs up the writing, then moves the checkout forward', async () => {
+          const r = await gcall('POST', '/api/update/install');
+          assert.strictEqual(r.status, 200, JSON.stringify(r.json));
+          assert.ok(r.json.by === 'git' && r.json.version === '9.9.9' && r.json.message === 'build four' && r.json.backup.notes === 3, JSON.stringify(r.json));
+          assert.strictEqual(head(), g(src, 'rev-parse', 'HEAD'));
+          assert.strictEqual(g(clone, 'status', '--porcelain', '--untracked-files=no'), '', 'git agrees with what is on disk');
+          assert.strictEqual(JSON.parse(fs.readFileSync(path.join(clone, 'package.json'), 'utf8')).version, '9.9.9');
+          assert.ok(fs.existsSync(path.join(clone, 'lib', 'added-by-pull.js')) && !fs.existsSync(path.join(clone, 'samples', 'CHECKLIST.md')));
+          assert.strictEqual(fs.readFileSync(path.join(clone, 'my own notes.txt'), 'utf8'), 'a file the user put next to the app');
+          assert.ok(fs.existsSync(path.join(gdata, 'projects.json')), 'settings and projects are still there');
+          assert.ok(fs.existsSync(path.join(r.json.backup.dir, 'Checkout story', 'vault', 'Drafts', 'Chapter 9.md')));
+          const st = (await gcall('GET', '/api/update')).json;
+          assert.ok(st.version === '9.9.9' && (await gcall('POST', '/api/update/check')).json.upToDate);
+        });
+        await test('git checkout: commits of your own are never rewritten', async () => {
+          fs.writeFileSync(path.join(clone, 'local-work.txt'), 'mine');
+          g(clone, 'add', 'local-work.txt'); g(clone, 'commit', '--quiet', '-m', 'my own commit');
+          const mine = head();
+          publish('build five', () => fs.appendFileSync(path.join(src, 'README.md'), '\nBuild five.\n'));
+          const c = (await gcall('POST', '/api/update/check')).json;
+          assert.ok(!c.upToDate && c.git.ahead === 1);
+          const r = await gcall('POST', '/api/update/install');
+          assert.ok(r.status === 409 && /a commit of its own/.test(r.json.error), JSON.stringify(r.json));
+          assert.strictEqual(head(), mine);
+        });
+        gproc.kill('SIGTERM');
+      }
     }
 
     console.log('Unclean exits');

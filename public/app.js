@@ -740,10 +740,11 @@ async function renderApp(fresh) {
     else if (theirs && theirs !== c.localVersion) text = `Version ${theirs} is available; this copy is ${c.localVersion || 'older'}. Latest change: "${c.remote.message}" (${build}).`;
     else if (c.known) text = `A newer build is available: "${c.remote.message}" (${build}).`;
     else text = `The newest on GitHub is ${theirs ? `version ${theirs}, ` : ''}${build}: "${c.remote.message}". This copy has the same version number but was not installed by the updater, so it can't tell whether it is that exact build. Updating is safe either way.`;
+    if (c.git && c.git.ahead) text += ` This checkout also has ${c.git.ahead === 1 ? 'a commit' : `${c.git.ahead} commits`} of its own.`;
     result = el('p', { class: c.upToDate ? 'quiet' : 'update-news', text });
   }
 
-  const canInstall = c && !c.upToDate && !u.gitClone && !u.workingCopy && !busy;
+  const canInstall = c && !c.upToDate && !u.workingCopy && !busy;
   // Don't rebuild the box someone is typing in.
   const box = document.activeElement && document.activeElement.id === 'globalInstructions' ? document.activeElement : null;
   const caret = box ? [box.selectionStart, box.selectionEnd, box.scrollTop] : null;
@@ -752,14 +753,14 @@ async function renderApp(fresh) {
     globalField,
     el('h3', { text: 'Updates' }),
     status,
-    field('Update from', el('input', { type: 'text', value: u.source, placeholder: 'owner/name', autocomplete: 'off', onchange: async (e) => {
+    u.gitClone ? null : field('Update from', el('input', { type: 'text', value: u.source, placeholder: 'owner/name', autocomplete: 'off', onchange: async (e) => {
       try { S.update = await api('PUT', '/api/update/source', { repo: e.target.value }); S.updateCheck = null; S.updateMessage = ''; } catch (err) { S.updateMessage = err.message; S.updateError = true; }
       renderApp();
     } }), u.sourceFrom === 'package' ? 'The GitHub repository this copy came from. It is public, so no sign-in is needed.' : 'The public GitHub repository to fetch new builds from: owner/name, or paste its address.'),
     el('div', { class: 'actions' },
       el('button', { text: busy === 'check' ? 'Checking…' : 'Check for updates', disabled: !!busy, onclick: async () => {
         // Never a dead button: with nowhere to check, say what is missing.
-        if (!u.source) { S.updateMessage = 'Type the GitHub repository into "Update from" first (owner/name, or paste its address), then check again.'; S.updateError = true; renderApp(); return; }
+        if (!u.source && !u.gitClone) { S.updateMessage = 'Type the GitHub repository into "Update from" first (owner/name, or paste its address), then check again.'; S.updateError = true; renderApp(); return; }
         S.updating = 'check'; S.updateMessage = ''; S.updateError = false; renderApp();
         try { S.updateCheck = await api('POST', '/api/update/check'); } catch (e) { S.updateCheck = null; S.updateMessage = e.message; S.updateError = true; }
         S.updating = null; renderApp();
@@ -767,7 +768,7 @@ async function renderApp(fresh) {
       el('button', { class: 'primary', text: busy === 'install' ? 'Updating…' : 'Back up, update and restart', disabled: !canInstall, onclick: installUpdate })),
     result,
     u.workingCopy ? el('p', { class: 'quiet', text: 'This is the working copy that new builds are published from, so the update button is off here. It works on installed copies.' }) : null,
-    u.gitClone ? el('p', { class: 'quiet', text: 'This copy is a git checkout, so the update button is off here to protect work in progress. Use "git pull" on this computer.' }) : null,
+    u.gitClone && !u.workingCopy ? el('p', { class: 'quiet', text: `This copy is a git checkout, so it updates through git${c && c.git ? ` from ${c.git.from} (branch ${c.git.branch})` : ''}. The button backs up your writing, runs a fast-forward "git pull" and restarts. Changes of your own in the app folder are never overwritten: if any are in the way, it stops and says which.` }) : null,
     el('p', { class: 'quiet', text: 'Updating replaces the app\'s own files and restarts it. Your settings, projects and vaults are not touched, and a loaded model will need loading again.' }),
     el('h3', { text: 'Backups of your writing' }),
     el('p', { class: 'quiet', text: 'Before every update, every note in every project\'s vault (documents and lore) is copied here, along with each project\'s memory and author\'s note. The app itself is not copied. The five most recent are kept.' }),
