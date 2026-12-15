@@ -71,9 +71,16 @@ Then type, or write a direction, and press Continue (Ctrl+Enter). Esc stops.
 The direction box takes as much as you give it. **Enter** sends and
 **Shift+Enter** makes a new line, so you can paste or type whole paragraphs,
 for instance rough draft text to be rewritten. It grows as you type, goes to
-the model whole, and shows in the context meter. A rewrite can only be as long
-as Reply length (Model tab) allows; the box says so when the direction is
-longer than that.
+the model whole, and shows in the context meter.
+
+How long a reply is: **Reply limit** (Model tab) is a ceiling, never a target.
+With a direction, the model is told to write what the direction asks for and
+stop, whether that is a paragraph or several pages. With no direction, or one
+that leaves the length open, it aims for **Usual passage** (words). So the
+limit can sit high enough for your longest rewrite without every reply running
+that long. The limit is also set aside in the context, so a very high one
+leaves less room for the story; the meter shows it. The box warns when a
+direction is longer than the limit allows.
 
 While a passage is being written the page stays where the passage began, so
 you read from its first line. A small marker in the margin shows that line.

@@ -621,7 +621,7 @@ function directionHint() {
   const words = ($('direction').value.trim().match(/\S+/g) || []).length;
   const room = Math.max(30, Math.round(((activeConn().maxOutput || 400) * 0.7) / 10) * 10);
   hint.hidden = words <= room;
-  if (!hint.hidden) hint.textContent = `This direction is about ${fmt(words)} words and Reply length allows about ${fmt(room)}. If you want all of it rewritten, raise Reply length in the Model tab first.`;
+  if (!hint.hidden) hint.textContent = `This direction is about ${fmt(words)} words and the reply limit allows about ${fmt(room)}. If you want all of it rewritten, raise Reply limit in the Model tab first.`;
 }
 
 function removeLastPassage() {
@@ -995,7 +995,7 @@ function renderModel() {
       field('Context length', numberInput(c.contextLength, { min: 1000, max: 2000000, step: 1000 }, (v) => saveConn(c.id, { contextLength: v })), 'Set this low (say 2000) to watch a long story being trimmed.'),
       ...(roleNow() === 'editor'
         ? [el('p', { class: 'quiet', text: 'In Editor mode the sample editor proposes three harmless lore changes, so the approve and skip steps can be tried.' })]
-        : [field('Reply length', numberInput(c.maxOutput, { min: 16, max: 32000, step: 50 }, (v) => saveConn(c.id, { maxOutput: v })), 'Set this low (say 40) to see a passage being cut and tidied to whole sentences.'), wholeSentences(c)]),
+        : [field('Reply limit', numberInput(c.maxOutput, { min: 16, max: 32000, step: 50 }, (v) => saveConn(c.id, { maxOutput: v })), 'Set this low (say 40) to see a passage being cut and tidied to whole sentences.'), wholeSentences(c)]),
     );
   } else renderCloud(tab, c);
 }
@@ -1018,8 +1018,9 @@ function writingFields(c) {
   return [
     el('h3', { text: 'Writing' }),
     el('div', { class: 'pair' },
-      field('Reply length', numberInput(c.maxOutput, { min: 16, max: 32000, step: 50 }, (v) => saveConn(c.id, { maxOutput: v })), 'Tokens per passage. 400 is about 300 words.'),
-      field('Temperature', numberInput(c.temperature, { min: 0, max: 2, step: 0.05 }, (v) => saveConn(c.id, { temperature: v })), 'Higher is looser.')),
+      field('Reply limit', numberInput(c.maxOutput, { min: 16, max: 32000, step: 50 }, (v) => saveConn(c.id, { maxOutput: v }).then(renderModel)), `Tokens. The most one reply can be, about ${fmt(Math.round((c.maxOutput * 0.7) / 10) * 10)} words. A ceiling, not a target: set it for your longest rewrite.`),
+      field('Usual passage', numberInput(c.passageWords || 300, { min: 30, max: 20000, step: 50 }, (v) => saveConn(c.id, { passageWords: v })), 'Words to aim for when you just press Continue. A direction sets its own length.')),
+    field('Temperature', numberInput(c.temperature, { min: 0, max: 2, step: 0.05 }, (v) => saveConn(c.id, { temperature: v })), 'Higher is looser.'),
     wholeSentences(c),
   ];
 }

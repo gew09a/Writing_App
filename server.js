@@ -98,6 +98,7 @@ async function build(project, { story, direction }, { exact }) {
   const conn = store.getConnection(cfg.active) || cfg.connections[0];
   let ctx = Math.round(num(conn.contextLength, 512, 2000000, 16384));
   const maxOutput = Math.round(num(conn.maxOutput, 16, 32000, 400));
+  const passageWords = Math.round(num(conn.passageWords, 30, 20000, 300));
   let info = null;
   if (conn.type === 'kobold') {
     info = await koboldInfoCached(conn);
@@ -127,7 +128,7 @@ async function build(project, { story, direction }, { exact }) {
     count = async (s) => { try { return await backends.koboldCount(conn, s); } catch (e) { return prompt.estimateTokens(s); } };
   }
   const style = conn.type === 'kobold' && conn.promptStyle === 'raw' ? 'raw' : 'chat';
-  const built = await prompt.assemble({ globalInstructions: cfg.globalInstructions, instructions, memory, authorsNote, loreText: lore.text, story, direction, ctx, maxOutput, style, count });
+  const built = await prompt.assemble({ globalInstructions: cfg.globalInstructions, instructions, memory, authorsNote, loreText: lore.text, story, direction, ctx, maxOutput, passageWords, style, count });
   return { conn, built, lore, story, info, direction, authorsNote };
 }
 
@@ -161,6 +162,7 @@ route('PUT', /^\/api\/connections\/([\w-]+)$/, async (m, body) => {
   }
   if ('contextLength' in body) conn.contextLength = Math.round(num(body.contextLength, 512, 2000000, conn.contextLength));
   if ('maxOutput' in body) conn.maxOutput = Math.round(num(body.maxOutput, 16, 32000, conn.maxOutput));
+  if ('passageWords' in body) conn.passageWords = Math.round(num(body.passageWords, 30, 20000, conn.passageWords || 300));
   if ('editorMaxOutput' in body) conn.editorMaxOutput = Math.round(num(body.editorMaxOutput, 200, 64000, conn.editorMaxOutput || 4000));
   if ('editorContextLength' in body && 'editorContextLength' in conn) conn.editorContextLength = Math.round(num(body.editorContextLength, 512, 2000000, conn.editorContextLength));
   if ('temperature' in body) conn.temperature = num(body.temperature, 0, 5, conn.temperature);

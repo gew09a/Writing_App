@@ -522,6 +522,33 @@ const cloud = http.createServer((req, res) => {
       const sent = JSON.parse(fs.readFileSync(record, 'utf8'));
       assert.ok(/Write the opening of the story\. Follow this direction from the author: Open on the ice\./.test(sent.body.messages[1].content));
     });
+    await test('the reply limit is a ceiling: a direction sets its own length, and plain Continue aims for the usual passage', async () => {
+      const was = (await api('GET', '/api/state')).json.config.connections.find((c) => c.id === 'kobold');
+      const sentTask = () => { const b = JSON.parse(fs.readFileSync(record, 'utf8')).body; return { task: b.messages[1].content.split('# Your task\n')[1], max: b.max_tokens }; };
+      try {
+        await api('PUT', '/api/connections/kobold', { maxOutput: 1500 });
+        const plain = await generate(pid, { story: 'Mara waited.' });
+        assert.strictEqual(plain.error, undefined);
+        let s = sentTask();
+        assert.strictEqual(s.max, 1500, 'the model is still allowed the full limit');
+        assert.ok(/Write only the new text\. Write about 300 words\. /.test(s.task), s.task);
+        assert.ok(!/1,?050/.test(s.task), 'the limit is not handed to the model as a length to reach');
+        await generate(pid, { story: 'Mara waited.', direction: 'Rewrite this: she opens the hatch and goes in.' });
+        s = sentTask();
+        assert.ok(/Let the direction set the length: write what it asks for and stop as soon as that is written/.test(s.task), s.task);
+        assert.ok(/If it leaves the length open, write about 300 words\. Never pad[^.]*; the most there is room for is about 1050 words\./.test(s.task), s.task);
+        assert.ok(!/Write about \d+ words\./.test(s.task));
+        assert.strictEqual((await api('PUT', '/api/connections/kobold', { passageWords: 620 })).status, 200);
+        await generate(pid, { story: 'Mara waited.' });
+        assert.ok(/Write about 620 words\. /.test(sentTask().task));
+        await api('PUT', '/api/connections/kobold', { maxOutput: 200 });
+        await generate(pid, { story: 'Mara waited.', direction: 'They go in.' });
+        s = sentTask();
+        assert.ok(/write about 140 words\. Never pad or carry on past what was asked to fill space\./.test(s.task), `the usual length never exceeds the limit: ${s.task}`);
+      } finally {
+        await api('PUT', '/api/connections/kobold', { maxOutput: was.maxOutput, passageWords: 300 });
+      }
+    });
     await test('a long direction with paragraphs reaches the model whole, set apart from the task', async () => {
       const para = (n) => `Draft part ${n}: ` + 'she went down the ladder and it was dark and she kept going. '.repeat(26).trim();
       const direction = `Rewrite this in the story's voice:\r\n\r\n${para(1)}\r\n\r\n${para(2)}\r\n\r\n${para(3)}`;
